@@ -1,0 +1,78 @@
+// Vault core: keys live only in private fields of this closure/class instance,
+// inside the extension background context. Never exported, never persisted here,
+// never sent over IPC. Signer is injected (WebCrypto in browser, node:crypto in tests).
+import { isOriginAllowed, DEFAULT_ALLOWLIST } from './origin.js';
+import { validateIpcMessage, buildSigningPayload } from './ipc.js';
+
+const MAX_NONCES = 4096;
+
+export class Vault {
+  #signer = null;          // { sign(canonical)->Promise<string>, publicId: string }
+  #locked = true;
+  #usedNonces = new Set();
+  #pending = new Map();    // requestId -> { canonical, origin, expiresAt }
+  #allowlist;
+  #now;
+  constructor({ allowlist = DEFAULT_ALLOWLIST, now = () => Date.now() } = {}) {
+    this.#allowlist = allowlist; this.#now = now;
+  }
+  // Test/dev only: ephemeral in-memory signer. Production unlock derives keys
+  // from user passphrase inside background; that flow is design-gated (see spec).
+  unlockWithEphemeralSigner(signer) {
+    if (!signer || typeof signer.sign !== 'function' || typeof signer.publicId !== 'string') {
+      return { ok: false, error: 'VAULT_BAD_SIGNER' };
+    }
+    this.#signer = signer; this.#locked = false;
+    return { ok: true };
+  }
+  lock() { this.#signer = null; this.#locked = true; this.#pending.clear(); return { ok: true }; }
+  get locked() { return this.#locked; }
+
+  // Entry point for page-originated IPC. sender = { origin, frameId, topOrigin, embedded }
+  async handlePageMessage(msg, sender = {}) {
+    const v = validateIpcMessage(msg);
+    if (!v.ok) return v;
+    const { id, method, params } = v.value;
+    // Clickjacking / framing defense: signing prompts only for top-level frames
+    // whose origin matches the sender origin exactly.
+    if (sender.embedded === true || (sender.frameId !== undefined && sender.frameId !== 0)) {
+      return { ok: false, error: 'FRAME_EMBEDDED_REJECTED' };
+    }
+    if (!isOriginAllowed(sender.origin, this.#allowlist)) return { ok: false, error: 'ORIGIN_NOT_ALLOWED' };
+    if (sender.topOrigin !== undefined && sender.topOrigin !== sender.origin) {
+      return { ok: false, error: 'ORIGIN_FRAME_MISMATCH' };
+    }
+    if (method === 'kat_lockStatus') return { ok: true, result: { locked: this.#locked } };
+    if (this.#locked || !this.#signer) return { ok: false, error: 'VAULT_LOCKED' };
+    if (method === 'kat_getAccounts') return { ok: true, result: { accounts: [this.#signer.publicId] } };
+    if (method === 'kat_signMessage' || method === 'kat_signTransaction') {
+      // Page may only REQUEST. It can never confirm: confirmation fields from page are rejected.
+      if ('confirmed' in params || 'confirmationToken' in params || 'userApproved' in params) {
+        return { ok: false, error: 'PAGE_CANNOT_CONFIRM' };
+      }
+      const payload = buildSigningPayload({ ...params, origin: sender.origin });
+      if (!payload.ok) return payload;
+      if (payload.fields.expiresAt <= this.#now()) return { ok: false, error: 'PAYLOAD_EXPIRED' };
+      if (this.#usedNonces.has(payload.fields.nonce)) return { ok: false, error: 'NONCE_REPLAY' };
+      if (this.#pending.size >= 16) return { ok: false, error: 'TOO_MANY_PENDING' };
+      this.#pending.set(id, { canonical: payload.canonical, nonce: payload.fields.nonce, summary: payload.fields.summary });
+      // Prompt is rendered by extension UI (popup), displaying summary verbatim.
+      return { ok: true, result: { status: 'PENDING_USER_CONFIRMATION', requestId: id, summary: payload.fields.summary } };
+    }
+    return { ok: false, error: 'IPC_UNKNOWN_METHOD' };
+  }
+
+  // Only extension UI context may call this (background enforces sender.id === runtime.id).
+  async confirmFromExtensionUi(requestId, { userApproved } = {}) {
+    const pending = this.#pending.get(requestId);
+    if (!pending) return { ok: false, error: 'NO_PENDING_REQUEST' };
+    this.#pending.delete(requestId);
+    if (userApproved !== true) return { ok: false, error: 'USER_REJECTED' };
+    if (this.#locked || !this.#signer) return { ok: false, error: 'VAULT_LOCKED' };
+    if (this.#usedNonces.has(pending.nonce)) return { ok: false, error: 'NONCE_REPLAY' };
+    if (this.#usedNonces.size >= MAX_NONCES) return { ok: false, error: 'NONCE_STORE_FULL_FAIL_CLOSED' };
+    this.#usedNonces.add(pending.nonce); // burn nonce before signing: replay-proof even on error
+    const signature = await this.#signer.sign(pending.canonical);
+    return { ok: true, result: { signature, canonical: pending.canonical } };
+  }
+}
