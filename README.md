@@ -25,3 +25,8 @@ Sign-off: kat-five-guardians `RC-SIGNOFF-2026-12-13.md` — GO pre-audit
 freeze, NO-GO mainnet/store until BLOCKED live gates clear.
 
 Faucet signing boundary (simulated): `hal/src/faucet-signer.js`, tests `tests/faucet.mjs`; see kat-five-guardians `FAUCET-2026-12-13.md`.
+
+Total-coverage readiness audit (2026-12-13): GO final sovereign threat
+simulation (local/regtest/model), NO-GO live/mainnet/store — BLOCKED gates
+explicit. See [READINESS-AUDIT-2026-12-13.md](READINESS-AUDIT-2026-12-13.md);
+cross-repo copy in `RTBNXH/KAT-Five-Guardians`.
