@@ -15,3 +15,11 @@ Pre-audit scaffold — **mainnet gated pending external audit**. No real keys/se
 - WalletConnect transport report: `WALLETCONNECT-TRANSPORT-2026-12-13.md`
 - Full tests: `npm test`
 - Portal integration: `tests/portal-integration.mjs` (cross-repo, simulated WC, RELAY_NOT_CONFIGURED)
+
+## RC super stress (2026-12-13)
+Cross-repo harness in kat-five-guardians `tools/rc-super-stress.mjs`
+(2,008 cases, zero accepted/crashes) wired into `npm test` via
+`tests/rc-super-stress.mjs` (skips if sibling absent). Fixes: strict
+serialized-origin shape, recursive IPC/provider forbidden-key scan.
+Sign-off: kat-five-guardians `RC-SIGNOFF-2026-12-13.md` — GO pre-audit
+freeze, NO-GO mainnet/store until BLOCKED live gates clear.

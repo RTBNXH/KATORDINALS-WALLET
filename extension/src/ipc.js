@@ -20,11 +20,31 @@ export function validateIpcMessage(msg) {
     if (!METHODS.includes(msg.method)) return err('IPC_UNKNOWN_METHOD');
     if (msg.params !== undefined && !isPlainObject(msg.params)) return err('IPC_BAD_PARAMS');
     const params = msg.params ?? {};
-    // Reject prototype-pollution / exfiltration-shaped keys anywhere at top level of params.
-    for (const k of Object.keys(params)) {
-      if (k === '__proto__' || k === 'constructor' || k === 'prototype') return err('IPC_FORBIDDEN_KEY');
-      if (/private|seed|mnemonic|secret/i.test(k)) return err('IPC_KEY_MATERIAL_FORBIDDEN');
-    }
+    // Reject prototype-pollution / exfiltration / self-confirmation keys
+    // at ANY depth (RC hardening: nested smuggling was accepted when
+    // only top-level params keys were scanned). Bounded walk, fail closed.
+    let nodes = 0;
+    const scan = (v, depth) => {
+      if (depth > 8 || ++nodes > 512) return 'IPC_PARAMS_TOO_DEEP';
+      if (Array.isArray(v)) {
+        for (const x of v) { const r = scan(x, depth + 1); if (r) return r; }
+        return null;
+      }
+      if (!v || typeof v !== 'object') return null;
+      for (const k of Object.keys(v)) {
+        if (k === '__proto__' || k === 'constructor' || k === 'prototype')
+          return 'IPC_FORBIDDEN_KEY';
+        if (/private|seed|mnemonic|secret/i.test(k))
+          return 'IPC_KEY_MATERIAL_FORBIDDEN';
+        if (k === 'confirmed' || k === 'confirmationToken' ||
+            k === 'userApproved' || k === 'fromExtensionUi')
+          return 'PAGE_CANNOT_CONFIRM';
+        const r = scan(v[k], depth + 1); if (r) return r;
+      }
+      return null;
+    };
+    const scanErr = scan(params, 0);
+    if (scanErr) return err(scanErr);
     return { ok: true, value: { id: msg.id, method: msg.method, params } };
   } catch { return err('IPC_VALIDATION_FAILED'); }
 }

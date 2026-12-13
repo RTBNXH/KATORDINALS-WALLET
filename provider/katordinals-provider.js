@@ -56,11 +56,26 @@
       if (!METHODS.has(method)) return reject(new Error('WALLET_UNKNOWN_METHOD'));
       if (params !== undefined) {
         if (!params || typeof params !== 'object' || Array.isArray(params)) return reject(new Error('WALLET_BAD_PARAMS'));
-        for (const k of Object.keys(params)) {
-          if (k === '__proto__' || k === 'constructor' || k === 'prototype') return reject(new Error('WALLET_FORBIDDEN_KEY'));
-          if (/private|seed|mnemonic|secret/i.test(k)) return reject(new Error('WALLET_KEY_MATERIAL_FORBIDDEN'));
-          if (k === 'confirmed' || k === 'confirmationToken' || k === 'userApproved') return reject(new Error('WALLET_PAGE_CANNOT_CONFIRM'));
-        }
+        // Recursive bounded scan (RC hardening): nested key-material /
+        // self-confirmation / pollution keys reject at any depth.
+        let nodes = 0;
+        const scan = (v, depth) => {
+          if (depth > 8 || ++nodes > 512) return 'WALLET_PARAMS_TOO_DEEP';
+          if (Array.isArray(v)) {
+            for (const x of v) { const r = scan(x, depth + 1); if (r) return r; }
+            return null;
+          }
+          if (!v || typeof v !== 'object') return null;
+          for (const k of Object.keys(v)) {
+            if (k === '__proto__' || k === 'constructor' || k === 'prototype') return 'WALLET_FORBIDDEN_KEY';
+            if (/private|seed|mnemonic|secret/i.test(k)) return 'WALLET_KEY_MATERIAL_FORBIDDEN';
+            if (k === 'confirmed' || k === 'confirmationToken' || k === 'userApproved' || k === 'fromExtensionUi') return 'WALLET_PAGE_CANNOT_CONFIRM';
+            const r = scan(v[k], depth + 1); if (r) return r;
+          }
+          return null;
+        };
+        const scanErr = scan(params, 0);
+        if (scanErr) return reject(new Error(scanErr));
         let bytes = 0;
         try { bytes = JSON.stringify(params).length; } catch { return reject(new Error('WALLET_UNSERIALIZABLE')); }
         if (bytes > 16384) return reject(new Error('WALLET_OVERSIZED'));
