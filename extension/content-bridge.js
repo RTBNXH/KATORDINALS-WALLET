@@ -42,7 +42,7 @@
       handshake(Array.isArray(data.chains) ? data.chains : ['kat:regtest']).then((result) => {
         if (result && result.state === 'AUTHORIZED' && typeof result.sessionId === 'string') {
           sessionId = result.sessionId;
-          window.postMessage({ __katordinalsExpose: true, sessionId,
+          window.postMessage({ __katordinalsExpose: true, // sessionId never leaves isolated bridge (audit fix)
             origin: result.origin, chains: result.chains }, window.location.origin);
         }
         window.postMessage({ __katordinalsResponse: true, id: data.id,

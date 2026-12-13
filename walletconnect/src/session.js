@@ -2,6 +2,7 @@
 // no real session keys. Sessions store no unblinded signing tokens or raw
 // credentials: id, origin, chains, methods, expiry only.
 import { validatePsbtPacket } from '../../hal/src/psbt.js';
+import { isOriginAllowed, normalizeOrigin } from '../../extension/src/origin.js';
 
 export const WC_CHAINS = Object.freeze(['eip155:11155111', 'kat:regtest', 'kat:testnet']); // no mainnet
 export const WC_METHODS = Object.freeze(['personal_sign', 'eth_sendTransaction', 'kat_signPsbt']);
@@ -41,7 +42,7 @@ export function translateRequest(method, params, now = Date.now()) {
 }
 
 export class WalletConnectSessions {
-  #sessions = new Map(); #usedRequestIds = new Set();
+  #sessions = new Map(); #pending = new Map(); #usedRequestIds = new Set();
   #failLock; #audit; #now; #sign; #maxSessions;
   constructor({ failLock = null, audit = null, now = () => Date.now(), sign = null, maxSessions = 8 } = {}) {
     this.#failLock = failLock; this.#audit = audit; this.#now = now; this.#sign = sign;
@@ -57,7 +58,9 @@ export class WalletConnectSessions {
     if (this.#sessions.has(id)) return fail('WC_DUPLICATE_SESSION');
     if (this.#sessions.size >= this.#maxSessions) return fail('WC_TOO_MANY_SESSIONS');
     const o = originOf(origin ?? '');
-    if (!o || o !== origin) { await this.#failLock?.trip('WC_ORIGIN_SPOOF'); return fail('WC_ORIGIN_NOT_VERIFIED'); }
+    // Byte-exact allowlist (audit fix 2026-12-13): any-https is NOT enough.
+    if (!o || o !== origin || !isOriginAllowed(origin) || normalizeOrigin(origin) !== origin) {
+      await this.#failLock?.trip('WC_ORIGIN_NOT_ALLOWLISTED'); return fail('WC_ORIGIN_NOT_ALLOWLISTED'); }
     // Provenance: proposer URL origin must exactly match connection origin.
     if (!proposer || originOf(proposer.url ?? '') !== o
       || typeof proposer.name !== 'string' || proposer.name.length === 0 || proposer.name.length > 80) {
@@ -71,14 +74,21 @@ export class WalletConnectSessions {
       return fail('WC_METHOD_NOT_ALLOWED');
     }
     if (!Array.isArray(events) || events.some((e) => !WC_EVENTS.includes(e))) return fail('WC_EVENT_NOT_ALLOWED');
+    const pending = { id, origin: o, chains: [...chains], methods: [...methods], events: [...events] };
+    this.#pending.set(id, pending);
     return { ok: true, approvalPrompt: {
       dapp: proposer.name, origin: o, chains: [...chains], methods: [...methods], events: [...events],
       warning: 'Verify this dApp origin before approving. No mainnet chains.',
-    }, _pending: { id, origin: o, chains: [...chains], methods: [...methods], events: [...events] } };
+    }, _pending: pending };
   }
   async approve(pending, { userApproved, ttlMs = 3_600_000 } = {}) {
     if (userApproved !== true) return fail('USER_REJECTED_SESSION');
-    if (!pending || this.#sessions.has(pending.id)) return fail('WC_BAD_SESSION');
+    // Audit fix: only a pending proposal issued by propose() can be approved;
+    // caller-forged pending objects are rejected and consumed proposals die.
+    const issued = pending && this.#pending.get(pending.id);
+    if (!issued || issued !== pending || this.#sessions.has(pending.id)) {
+      await this.#failLock?.trip('WC_FORGED_PENDING'); return fail('WC_BAD_SESSION'); }
+    this.#pending.delete(pending.id);
     const session = { ...pending, expiresAt: this.#now() + Math.min(ttlMs, 86_400_000) };
     this.#sessions.set(session.id, session);
     await this.#audit?.append({ type: 'WC_SESSION_APPROVED', sessionId: session.id, result: 'OK' });
@@ -119,7 +129,7 @@ export class WalletConnectSessions {
   // Manual kill switch: revokes every active session immediately.
   async killSwitch() {
     const n = this.#sessions.size;
-    this.#sessions.clear();
+    this.#sessions.clear(); this.#pending.clear();
     await this.#audit?.append({ type: 'WC_KILL_SWITCH', result: `REVOKED_${n}` });
     return { ok: true, revoked: n };
   }

@@ -133,7 +133,7 @@ export function extractPsbtFromJsonRpc(rpc) {
 
 export class WalletConnectTransport {
   #hal; #deviceId; #account; #failLock; #audit; #relay; #now;
-  #sessions = new Map(); #pending = new Map(); #usedRpcIds = new Set();
+  #sessions = new Map(); #pending = new Map(); #pendingSign = new Map(); #usedRpcIds = new Set();
   constructor({ hal, deviceId = 'ledger', account = null, failLock = null,
     audit = null, relay = new SimulatedRelay(), now = () => Date.now() } = {}) {
     this.#hal = hal; this.#deviceId = deviceId; this.#account = account;
@@ -187,8 +187,15 @@ export class WalletConnectTransport {
     return { ok: true, sessionId, expiresAt: session.expiresAt,
       sendFromDapp: async (rpc, opts = {}) => {
         const envelope = await session.dappEndpoint.encrypt({ rpc, origin: pending.origin });
-        return this.#relay.publish(topic, { ...envelope, _opts: opts });
+        const res = await this.#relay.publish(topic, envelope);
+        // Harness-only UI simulation: approval is a LOCAL extension-UI call,
+        // never a field on the wire envelope (audit fix 2026-12-13).
+        if (opts.userApproved === true && res && res.status === 'PENDING_USER_CONFIRMATION') {
+          return this.confirmFromExtensionUi(sessionId, rpc.id, opts);
+        }
+        return res;
       },
+      confirmFromExtensionUi: (rpcId, opts) => this.confirmFromExtensionUi(sessionId, rpcId, opts),
       // Raw envelope access for adversarial tests (tamper/replay).
       encryptForTest: (rpc, origin = pending.origin) =>
         session.dappEndpoint.encrypt({ rpc, origin }),
@@ -196,7 +203,7 @@ export class WalletConnectTransport {
   }
 
   async #receive(sessionId, envelope) {
-    const { _opts = {}, ...wire } = envelope ?? {};
+    const { _opts: _wireOpts, ...wire } = envelope ?? {}; // wire approval flags ignored by design
     const session = this.#sessions.get(sessionId);
     if (!session) return fail('WC_UNKNOWN_SESSION');
     if (session.expiresAt <= this.#now()) { this.#sessions.delete(sessionId); return fail('WC_SESSION_EXPIRED'); }
@@ -224,28 +231,37 @@ export class WalletConnectTransport {
     const prep = await this.#hal.prepareRawPsbt(extracted.bytes,
       { chainId: extracted.parserChainId, account: this.#account });
     if (!prep.ok) return prep; // HAL already latched + Nexus stasis
-    if (_opts.userApproved !== true) {
-      return { ok: true, status: 'PENDING_USER_CONFIRMATION', summary: prep.summary,
-        display: prep.display, fingerprint: prep.fingerprint };
-    }
+    if (this.#usedRpcIds.has(rpcKey)) return fail('WC_REQUEST_REPLAY');
+    this.#pendingSign.set(rpcKey, { sessionId, bytes: extracted.bytes,
+      parserChainId: extracted.parserChainId, chainId: extracted.chainId, display: prep.display });
+    return { ok: true, status: 'PENDING_USER_CONFIRMATION', summary: prep.summary,
+      display: prep.display, fingerprint: prep.fingerprint };
+  }
+
+  // Extension-UI ONLY: the sole path from pending render to signature.
+  // Approval flags arriving on the relay wire are never honored.
+  async confirmFromExtensionUi(sessionId, rpcId, { userApproved, userConfirmedOnDevice, confirmedDisplay } = {}) {
+    const rpcKey = `${sessionId}:${rpcId}`;
+    const pending = this.#pendingSign.get(rpcKey);
+    if (!pending) return fail('WC_NO_PENDING_REQUEST');
+    this.#pendingSign.delete(rpcKey);
+    if (userApproved !== true) return fail('USER_REJECTED');
     if (this.#usedRpcIds.has(rpcKey)) return fail('WC_REQUEST_REPLAY');
     this.#usedRpcIds.add(rpcKey); // burn before signing
-    // Signing re-parses exact bytes against the UI-confirmed display:
-    // a single-bit shift post-render aborts inside the HAL barrier.
     const signed = await this.#hal.signRawPsbt({ deviceId: this.#deviceId,
-      bytes: extracted.bytes, chainId: extracted.parserChainId, account: this.#account,
-      display: _opts.confirmedDisplay ?? prep.display,
-      userConfirmedOnDevice: _opts.userConfirmedOnDevice === true, userApproved: true });
+      bytes: pending.bytes, chainId: pending.parserChainId, account: this.#account,
+      display: confirmedDisplay ?? pending.display,
+      userConfirmedOnDevice: userConfirmedOnDevice === true, userApproved: true });
     if (signed.ok) {
       await this.#audit?.append({ type: 'WC_TRANSPORT_SIGNED', sessionId,
-        payloadType: 'PSBT', result: 'OK', chainId: extracted.chainId });
+        payloadType: 'PSBT', result: 'OK', chainId: pending.chainId });
     }
     return signed;
   }
 
   async killSwitch() {
     const n = this.#sessions.size;
-    this.#sessions.clear(); this.#pending.clear();
+    this.#sessions.clear(); this.#pending.clear(); this.#pendingSign.clear();
     await this.#audit?.append({ type: 'WC_TRANSPORT_KILL_SWITCH', result: `REVOKED_${n}` });
     return { ok: true, revoked: n };
   }

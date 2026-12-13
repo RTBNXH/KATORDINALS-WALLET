@@ -103,8 +103,8 @@ const wcSetup = () => {
   return { wc, audit, lock };
 };
 const proposal = (id = 'wc-session-00000001') => ({
-  id, origin: 'https://dapp.example.com',
-  proposer: { name: 'Example dApp', url: 'https://dapp.example.com' },
+  id, origin: 'https://rtbnxh.github.io',
+  proposer: { name: 'Example dApp', url: 'https://rtbnxh.github.io' },
   chains: ['eip155:11155111', 'kat:regtest'],
   methods: ['personal_sign', 'kat_signPsbt'], events: ['accountsChanged'],
 });
@@ -117,16 +117,16 @@ await test('WalletConnect: approval workflow, human-readable sign, no token cach
   assert.equal((await wc.approve(prop._pending, { userApproved: false })).ok, false);
   assert.equal((await wc.approve(prop._pending, { userApproved: true })).ok, true);
   const pending = await wc.request({ sessionId: 'wc-session-00000001', requestId: 'wc-req-00000001',
-    origin: 'https://dapp.example.com', chainId: 'eip155:11155111', method: 'personal_sign',
+    origin: 'https://rtbnxh.github.io', chainId: 'eip155:11155111', method: 'personal_sign',
     params: { message: 'Login to Example dApp' }, userApproved: false });
   assert.equal(pending.status, 'PENDING_USER_CONFIRMATION');
   assert.match(pending.summary, /Login to Example/);
   const signed = await wc.request({ sessionId: 'wc-session-00000001', requestId: 'wc-req-00000001',
-    origin: 'https://dapp.example.com', chainId: 'eip155:11155111', method: 'personal_sign',
+    origin: 'https://rtbnxh.github.io', chainId: 'eip155:11155111', method: 'personal_sign',
     params: { message: 'Login to Example dApp' }, userApproved: true });
   assert.equal(signed.ok, true);
   const replay = await wc.request({ sessionId: 'wc-session-00000001', requestId: 'wc-req-00000001',
-    origin: 'https://dapp.example.com', chainId: 'eip155:11155111', method: 'personal_sign',
+    origin: 'https://rtbnxh.github.io', chainId: 'eip155:11155111', method: 'personal_sign',
     params: { message: 'Login to Example dApp' }, userApproved: true });
   assert.equal(replay.error, 'WC_REQUEST_REPLAY');
   const snap = JSON.stringify(wc.snapshotForTest());

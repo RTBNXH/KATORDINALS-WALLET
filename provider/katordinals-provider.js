@@ -22,7 +22,7 @@
     const d = event.data;
     if (!d) return;
     if (d.__katordinalsExpose === true && !exposed
-      && typeof d.sessionId === 'string' && d.origin === window.location.origin
+      && d.origin === window.location.origin
       && Array.isArray(d.chains) && d.chains.every((c) => CHAINS.includes(c))) {
       exposed = true;
       window.__katordinalsState = Object.freeze({ state: 'AUTHORIZED', authorized: true,

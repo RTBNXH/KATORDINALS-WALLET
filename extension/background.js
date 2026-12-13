@@ -69,6 +69,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         return sendResponse(vault.lock());
       }
       if (msg && msg.type === 'KAT_SYNC_BREAK_STATUS') {
+        if (!fromExtensionUi) return sendResponse(UNAUTHORIZED_STATE);
         return sendResponse({ ok: true, result: { syncBreak: lastSyncBreak } });
       }
       // Provider request: authorized session required before anything else.
