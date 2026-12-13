@@ -10,6 +10,7 @@ import { Hal } from '../hal/src/hal.js';
 import { createWebHidHalAdapter, createSimulatedHidDevice }
   from '../hal/src/webhid-bridge.js';
 import { buildPsbt, script } from '../hal/src/psbt-builder.js';
+import { hash160 } from '../hal/src/hash.js';
 import { FailLock } from '../core/src/fail-lock.js';
 import { AuditLog } from '../core/src/audit-log.js';
 
@@ -18,6 +19,7 @@ const H = 0x80000000;
 const ACCOUNT = { masterFingerprint: 'a1b2c3d4', accountPath: [86 + H, 3001 + H, 0 + H] };
 const PUB = new Uint8Array(33); PUB[0] = 0x02; PUB.fill(0x11, 1);
 const prog = (byte, n = 20) => new Uint8Array(n).fill(byte);
+const OWN = hash160(PUB);
 const deriv = (branch, index = 0, fingerprint = 'a1b2c3d4', path = null) =>
   ({ pubkey: PUB, fingerprint, path: path ?? [...ACCOUNT.accountPath, branch, index] });
 
@@ -29,11 +31,11 @@ function psbt({ paySat = 60000, feeSat = 1000, recipient = 0x33, outScript = nul
   const changeSat = 100000 - paySat - feeSat;
   return buildPsbt({
     inputs: inputs ?? [{ prevTxid: 'aa'.repeat(32), vout: 1,
-      utxo: { valueSat: 100000, script: script.p2wpkh(prog(0x22)) },
+      utxo: { valueSat: 100000, script: script.p2wpkh(OWN) },
       derivations: [deriv(0, 5)], ...input }],
     outputs: outputs ?? [
       { valueSat: paySat, script: outScript ?? script.p2wpkh(prog(recipient)) },
-      { valueSat: changeSat, script: script.p2wpkh(prog(0x22)), derivations: [deriv(1, 0)] },
+      { valueSat: changeSat, script: script.p2wpkh(OWN), derivations: [deriv(1, 0)] },
     ],
   });
 }
@@ -158,19 +160,19 @@ export async function runStress({ scale = 1 } = {}) {
     // 2) Unauthorized change addresses / derivation anomalies.
     const changeAttacks = [
       () => psbt({ outputs: [{ valueSat: 60000, script: script.p2wpkh(prog(0x33)) },
-        { valueSat: 39000, script: script.p2wpkh(prog(0x22)), derivations: [deriv(1, 0, 'deadbeef')] }] }),
+        { valueSat: 39000, script: script.p2wpkh(OWN), derivations: [deriv(1, 0, 'deadbeef')] }] }),
       () => psbt({ outputs: [{ valueSat: 60000, script: script.p2wpkh(prog(0x33)) },
-        { valueSat: 39000, script: script.p2wpkh(prog(0x22)),
+        { valueSat: 39000, script: script.p2wpkh(OWN),
           derivations: [deriv(1, 0, 'a1b2c3d4', [86 + H, 0 + H, 0 + H, 1, 0])] }] }),
       () => psbt({ outputs: [{ valueSat: 60000, script: script.p2wpkh(prog(0x33)) },
-        { valueSat: 39000, script: script.p2wpkh(prog(0x22)),
+        { valueSat: 39000, script: script.p2wpkh(OWN),
           derivations: [deriv(1, 0, 'a1b2c3d4', [86 + H, 3001 + H, 1 + H, 1, 0])] }] }),
       () => psbt({ outputs: [{ valueSat: 60000, script: script.p2wpkh(prog(0x33)) },
-        { valueSat: 39000, script: script.p2wpkh(prog(0x22)), derivations: [deriv(2, 0)] }] }),
+        { valueSat: 39000, script: script.p2wpkh(OWN), derivations: [deriv(2, 0)] }] }),
       () => psbt({ outputs: [{ valueSat: 60000, script: script.p2wpkh(prog(0x33)) },
-        { valueSat: 39000, script: script.p2wpkh(prog(0x22)), derivations: [deriv(1, H)] }] }),
+        { valueSat: 39000, script: script.p2wpkh(OWN), derivations: [deriv(1, H)] }] }),
       () => psbt({ outputs: [{ valueSat: 60000, script: script.p2wpkh(prog(0x33)) },
-        { valueSat: 39000, script: script.p2wpkh(prog(0x22)) }] }), // unverified self-send
+        { valueSat: 39000, script: script.p2wpkh(OWN) }] }), // unverified self-send
     ];
     for (let i = 0, n = 48 * scale; i < n; i++) {
       await anomaly('unauthorized-change', (r) =>

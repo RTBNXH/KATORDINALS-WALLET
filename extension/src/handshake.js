@@ -109,7 +109,12 @@ export class HandshakeAuthority {
   }
   // Step 1: portal (via isolated bridge) presents claimed origin; the
   // browser-derived sender origin must byte-match it and the allowlist.
-  beginHandshake({ claimedOrigin, senderOrigin, chains, embedded } = {}) {
+  // The bridge REGISTERs its ephemeral session key here (background-only
+  // channel, never page-visible). Previously the key was supplied in the
+  // same message as the proof, so anyone could mint a key + valid proof:
+  // the challenge-response authenticated nothing.
+  beginHandshake({ claimedOrigin, senderOrigin, chains, embedded,
+    sessionKeyHex } = {}) {
     try {
       if (this.#locked) return LOCKED_STATE;
       if (embedded === true) return this.#probe('EMBEDDED_FRAME');
@@ -121,11 +126,14 @@ export class HandshakeAuthority {
         || chains.some((c) => !HANDSHAKE_CHAINS.includes(c))) {
         return this.#probe('CHAIN_NOT_ALLOWED'); // mainnet broadcast attempt
       }
+      if (typeof sessionKeyHex !== 'string' || !HEX.test(sessionKeyHex)) {
+        return this.#probe('BRIDGE_KEY_NOT_REGISTERED');
+      }
       if (this.#challenges.size >= 64) return UNAUTHORIZED_STATE;
       const challengeId = this.#randomHex(16);
       const nonce = this.#randomHex(32);
       this.#challenges.set(challengeId, {
-        origin: sender, chains: [...chains], nonce,
+        origin: sender, chains: [...chains], nonce, sessionKeyHex,
         expiresAt: this.#now() + HANDSHAKE_TTL_MS,
       });
       return Object.freeze({ state: 'CHALLENGE', challengeId, nonce,
@@ -142,13 +150,21 @@ export class HandshakeAuthority {
       this.#challenges.delete(challengeId); // single-use, burned pre-verify
       if (ch.expiresAt <= this.#now()) return UNAUTHORIZED_STATE;
       if (normalizeOrigin(senderOrigin) !== ch.origin) return this.#probe('ORIGIN_SWITCH_MID_HANDSHAKE');
-      if (typeof sessionKeyHex !== 'string' || !HEX.test(sessionKeyHex)
-        || typeof proofHex !== 'string' || !HEX.test(proofHex)) {
+      // A key supplied at answer time is never trusted; if present it
+      // must equal the key registered at begin (key-swap = probe).
+      if (sessionKeyHex !== undefined && sessionKeyHex !== ch.sessionKeyHex) {
+        return this.#probe('BRIDGE_KEY_SWAP');
+      }
+      if (typeof proofHex !== 'string' || !HEX.test(proofHex)) {
         return this.#probe('BAD_PROOF_SHAPE');
       }
-      const expected = await this.#mac(sessionKeyHex,
+      const expected = await this.#mac(ch.sessionKeyHex,
         `KAT-HANDSHAKE|${ch.origin}|${ch.chains.join(',')}|${ch.nonce}`);
-      if (expected !== proofHex) return this.#probe('BAD_PROOF_MAC');
+      let diff = expected.length ^ proofHex.length;
+      for (let i = 0; i < Math.min(expected.length, proofHex.length); i++) {
+        diff |= expected.charCodeAt(i) ^ proofHex.charCodeAt(i);
+      }
+      if (diff !== 0) return this.#probe('BAD_PROOF_MAC');
       const built = buildPermissionPrompt({ origin: ch.origin, chains: ch.chains, psbt });
       if (!built.ok) return UNAUTHORIZED_STATE;
       const consentId = this.#randomHex(16);
@@ -193,9 +209,11 @@ export class HandshakeAuthority {
     } catch { return UNAUTHORIZED_STATE; }
   }
   // Provider exposure gate: null until an authorized session exists.
-  exposeProvider(sessionId, requestFn) {
-    const auth = this.authorizeRequest({ sessionId,
-      senderOrigin: this.#sessions.get(sessionId)?.origin });
+  // Caller must present the browser-derived sender origin; previously
+  // this authorized against the session's own origin (self-check), so
+  // possession of a sessionId alone exposed the provider from anywhere.
+  exposeProvider(sessionId, requestFn, senderOrigin) {
+    const auth = this.authorizeRequest({ sessionId, senderOrigin });
     if (!auth.authorized || typeof requestFn !== 'function') return null;
     return Object.freeze({
       isKatordinalsWallet: true, sessionId,

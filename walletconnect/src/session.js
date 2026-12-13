@@ -72,7 +72,9 @@ export class WalletConnectSessions {
     }, _pending: pending };
   }
   async approve(pending, { userApproved, ttlMs = 3_600_000 } = {}) {
+    const open = this.#failLock?.assertOpen(); if (open && !open.ok) return open;
     if (userApproved !== true) return fail('USER_REJECTED_SESSION');
+    if (!Number.isFinite(ttlMs) || ttlMs <= 0) return fail('WC_BAD_TTL');
     // Audit fix: only a pending proposal issued by propose() can be approved;
     // caller-forged pending objects are rejected and consumed proposals die.
     const issued = pending && this.#pending.get(pending.id);

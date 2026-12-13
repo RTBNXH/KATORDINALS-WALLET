@@ -13,16 +13,17 @@ const H = 0x80000000;
 const ACCOUNT = { masterFingerprint: 'a1b2c3d4', accountPath: [86+H, 3001+H, 0+H] };
 const PUB = new Uint8Array(33); PUB[0] = 0x02; PUB.fill(0x11, 1);
 const prog = (byte, n=20) => new Uint8Array(n).fill(byte);
+const OWN = hash160(PUB); // derivation pubkey must control the script
 const deriv = (branch, index=0, fingerprint='a1b2c3d4') =>
   ({ pubkey: PUB, fingerprint, path: [...ACCOUNT.accountPath, branch, index] });
 
 const goodPsbt = (over = {}) => buildPsbt({
   inputs: [{ prevTxid: 'aa'.repeat(32), vout: 1,
-    utxo: { valueSat: 100000, script: script.p2wpkh(prog(0x22)) },
+    utxo: { valueSat: 100000, script: script.p2wpkh(OWN) },
     derivations: [deriv(0, 5)], ...(over.input ?? {}) }],
   outputs: over.outputs ?? [
     { valueSat: 60000, script: script.p2wpkh(prog(0x33)) },
-    { valueSat: 39000, script: script.p2wpkh(prog(0x22)), derivations: [deriv(1, 0)] },
+    { valueSat: 39000, script: script.p2wpkh(OWN), derivations: [deriv(1, 0)] },
   ],
   ...(over.top ?? {}),
 });
@@ -104,14 +105,14 @@ await test('semantic rejection: missing/mismatched UTXO, negative/absurd fee, du
   assert.equal(code(dup), 'PSBT_DUPLICATE_INPUT');
   // non-witness UTXO whose txid does not match the outpoint
   const prevTx = buildTx({ inputs:[{prevTxid:'bb'.repeat(32),vout:0}],
-    outputs:[{valueSat:100000,script:script.p2wpkh(prog(0x22))}] });
+    outputs:[{valueSat:100000,script:script.p2wpkh(OWN)}] });
   const mismatch = buildPsbt({ inputs:[{prevTxid:'aa'.repeat(32),vout:0,nonWitnessTx:prevTx}],
     outputs:[{valueSat:99000,script:script.p2wpkh(prog(2))}] });
   assert.equal(code(mismatch), 'PSBT_UTXO_TXID_MISMATCH');
   // matching non-witness UTXO accepted (legacy P2PKH input)
   const prevTxid = toHex([...sha256d(prevTx)].reverse());
   const legacyPrev = buildTx({ inputs:[{prevTxid:'bb'.repeat(32),vout:0}],
-    outputs:[{valueSat:100000,script:script.p2pkh(prog(0x22))}] });
+    outputs:[{valueSat:100000,script:script.p2pkh(OWN)}] });
   const legacyTxid = toHex([...sha256d(legacyPrev)].reverse());
   const legacy = buildPsbt({ inputs:[{prevTxid:legacyTxid,vout:0,nonWitnessTx:legacyPrev}],
     outputs:[{valueSat:99000,script:script.p2pkh(prog(0x33))}] });
@@ -147,17 +148,17 @@ await test('standard scripts only: bare multisig, OP_RETURN, nonstandard rejecte
 await test('change derivation: foreign fingerprint / wrong account / unverified self-send rejected', () => {
   assert.equal(code(goodPsbt({ outputs:[
     {valueSat:60000,script:script.p2wpkh(prog(0x33))},
-    {valueSat:39000,script:script.p2wpkh(prog(0x22)),derivations:[deriv(1,0,'deadbeef')]}] })),
+    {valueSat:39000,script:script.p2wpkh(OWN),derivations:[deriv(1,0,'deadbeef')]}] })),
     'PSBT_DERIVATION_ANOMALY');
   const wrongAcct = { pubkey:PUB, fingerprint:'a1b2c3d4', path:[86+H,0+H,0+H,1,0] };
   assert.equal(code(goodPsbt({ outputs:[
     {valueSat:60000,script:script.p2wpkh(prog(0x33))},
-    {valueSat:39000,script:script.p2wpkh(prog(0x22)),derivations:[wrongAcct]}] })),
+    {valueSat:39000,script:script.p2wpkh(OWN),derivations:[wrongAcct]}] })),
     'PSBT_DERIVATION_ANOMALY');
   // change back to input address with NO derivation = anomaly when account known
   assert.equal(code(goodPsbt({ outputs:[
     {valueSat:60000,script:script.p2wpkh(prog(0x33))},
-    {valueSat:39000,script:script.p2wpkh(prog(0x22))}] })),
+    {valueSat:39000,script:script.p2wpkh(OWN)}] })),
     'PSBT_CHANGE_DERIVATION_MISSING');
 });
 

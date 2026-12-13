@@ -91,7 +91,11 @@ function classifyInnerScript(script) {
         if (key.length !== 33 || (key[0] !== 0x02 && key[0] !== 0x03)) return null;
         pos += 34; keys++;
       }
-      if (pos === s.length - 2 && keys === n && m <= n) return { kind: 'multisig', m, n };
+      if (pos === s.length - 2 && keys === n && m <= n) {
+        const pubkeys = [];
+        for (let p = 1; p < s.length - 2; p += 34) pubkeys.push(s.subarray(p + 1, p + 34));
+        return { kind: 'multisig', m, n, pubkeys };
+      }
     }
   }
   return null;
@@ -196,7 +200,8 @@ function parseDerivation(entry) {
   const path = [];
   for (let i = 4; i < v.length; i += 4)
     path.push((v[i] | (v[i+1]<<8) | (v[i+2]<<16) | (v[i+3]<<24)) >>> 0);
-  return { fingerprint: toHex(v.subarray(0, 4)), path };
+  return { fingerprint: toHex(v.subarray(0, 4)), path,
+    pubkey: new Uint8Array(entry.keyData) };
 }
 const HARDENED = 0x80000000;
 function checkDerivation(deriv, account) {
@@ -210,6 +215,42 @@ function checkDerivation(deriv, account) {
   if (branch !== 0 && branch !== 1) die('PSBT_DERIVATION_ANOMALY');
   if (deriv.path[prefix.length + 1] >= HARDENED) die('PSBT_DERIVATION_ANOMALY');
   return branch === 1 ? 'change' : 'receive';
+}
+
+// A derivation entry is a CLAIM about ownership. It is only honoured when
+// the claimed pubkey actually controls the script: hash160(pubkey) must
+// equal the P2PKH/P2WPKH program (directly or inside the hash-bound
+// redeem/witness script), or the pubkey must be a multisig member.
+// Otherwise an attacker output carrying the victim fingerprint + change
+// path would render as "Change back to your wallet" — silent substitution.
+// P2TR derivations are unbindable here (output key is tweaked) and reject.
+function bindDerivation(deriv, cls, innerScript) {
+  if (cls.type === 'P2PKH' || cls.type === 'P2WPKH') {
+    if (!eq(hash160(deriv.pubkey), cls.program))
+      die('PSBT_DERIVATION_SCRIPT_MISMATCH');
+    return;
+  }
+  if (cls.type === 'P2TR') die('PSBT_DERIVATION_UNBINDABLE');
+  const inner = innerScript ? classifyInnerScript(innerScript) : null;
+  if (!inner) die('PSBT_DERIVATION_UNBINDABLE');
+  if (inner.kind === 'single') {
+    if (!eq(hash160(deriv.pubkey), inner.program))
+      die('PSBT_DERIVATION_SCRIPT_MISMATCH');
+    return;
+  }
+  if (!inner.pubkeys.some((k) => eq(k, deriv.pubkey)))
+    die('PSBT_DERIVATION_SCRIPT_MISMATCH');
+}
+function checkDerivations(derivations, account, cls, innerScript) {
+  const branches = new Set();
+  for (const d of derivations) {
+    branches.add(checkDerivation(d, account));
+    bindDerivation(d, cls, innerScript);
+  }
+  // Conflicting claims (change + receive on one output/input) never
+  // resolve by last-entry-wins.
+  if (branches.size > 1) die('PSBT_DERIVATION_CONFLICT');
+  return [...branches][0] ?? null;
 }
 
 function witnessVbytes(type) {
@@ -307,7 +348,8 @@ export function parsePsbt(input, opts = {}) {
       if (!classifyInnerScript(witScript.value)) die('PSBT_NONSTANDARD_WITNESS_SCRIPT');
     } else if (witScript) die('PSBT_UNEXPECTED_WITNESS_SCRIPT');
     const derivations = byType(map, 0x06).map(parseDerivation);
-    for (const d of derivations) checkDerivation(d, account);
+    checkDerivations(derivations, account, cls,
+      redeem?.value ?? witScript?.value ?? null);
     totalIn += utxo.valueSat;
     if (!Number.isSafeInteger(totalIn)) die('PSBT_VALUE_OVERFLOW');
     return Object.freeze({ prevTxid: tin.prevTxid, vout: tin.vout, sequence: tin.sequence,
@@ -332,12 +374,10 @@ export function parsePsbt(input, opts = {}) {
       || !eq(sha256(witScript.value), cls.program) || !classifyInnerScript(witScript.value)))
       die('PSBT_BAD_OUTPUT_WITNESS_SCRIPT');
     const derivations = byType(map, 0x02).map(parseDerivation);
-    let role = 'payment';
-    for (const d of derivations) {
-      const branch = checkDerivation(d, account);
-      if (branch === 'change') role = 'change';
-      else if (branch === 'receive') role = 'self';
-    }
+    const branch = checkDerivations(derivations, account, cls,
+      redeem?.value ?? witScript?.value ?? null);
+    let role = branch === 'change' ? 'change'
+      : branch === 'receive' ? 'self' : 'payment';
     const address = scriptToAddress(tout.script, chainId);
     // Self-send/change heuristic: paying our own input address without a
     // verified derivation is a derivation anomaly, never silent change.

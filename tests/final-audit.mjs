@@ -6,6 +6,7 @@ import { WalletConnectTransport } from '../walletconnect/src/transport.js';
 import { isOriginAllowed } from '../extension/src/origin.js';
 import { Hal } from '../hal/src/hal.js';
 import { buildPsbt, script } from '../hal/src/psbt-builder.js';
+import { hash160 } from '../hal/src/hash.js';
 import { createSimulatedTransport, createVendorAdapter } from '../hal/src/adapters.js';
 import { FailLock } from '../core/src/fail-lock.js';
 import { AuditLog } from '../core/src/audit-log.js';
@@ -56,13 +57,14 @@ await test('audit: wire envelope _opts self-approval never signs', async () => {
   const ACCOUNT = { masterFingerprint: 'a1b2c3d4', accountPath: [86+H, 3001+H, 0+H] };
   const PUB = new Uint8Array(33); PUB[0] = 0x02; PUB.fill(0x11, 1);
   const prog = (b, n=20) => new Uint8Array(n).fill(b);
+const OWN = hash160(PUB);
   const deriv = (branch, index=0) => ({ pubkey: PUB, fingerprint: 'a1b2c3d4',
     path: [...ACCOUNT.accountPath, branch, index] });
   const psbt = buildPsbt({
     inputs: [{ prevTxid: 'aa'.repeat(32), vout: 1,
-      utxo: { valueSat: 100000, script: script.p2wpkh(prog(0x22)) }, derivations: [deriv(0,5)] }],
+      utxo: { valueSat: 100000, script: script.p2wpkh(OWN) }, derivations: [deriv(0,5)] }],
     outputs: [{ valueSat: 60000, script: script.p2wpkh(prog(0x33)) },
-      { valueSat: 39000, script: script.p2wpkh(prog(0x22)), derivations: [deriv(1,0)] }] });
+      { valueSat: 39000, script: script.p2wpkh(OWN), derivations: [deriv(1,0)] }] });
   const audit = new AuditLog(); const lock = new FailLock({ audit });
   const transport = createSimulatedTransport('webusb'); await transport.connect();
   const hal = new Hal({ adapters: { ledger: createVendorAdapter('ledger', transport) },

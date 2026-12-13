@@ -41,11 +41,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       if (msg && msg.type === 'KAT_HANDSHAKE_BEGIN') {
         return sendResponse(handshake.beginHandshake({
           claimedOrigin: msg.claimedOrigin, senderOrigin,
-          chains: msg.chains, embedded }));
+          chains: msg.chains, embedded,
+          sessionKeyHex: msg.sessionKeyHex }));
       }
       if (msg && msg.type === 'KAT_HANDSHAKE_ANSWER') {
         return sendResponse(await handshake.answerChallenge({
-          challengeId: msg.challengeId, sessionKeyHex: msg.sessionKeyHex,
+          challengeId: msg.challengeId,
           proofHex: msg.proofHex, senderOrigin, psbt: msg.psbt }));
       }
       if (msg && msg.type === 'KAT_CONSENT_FROM_UI') {

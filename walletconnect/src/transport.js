@@ -59,7 +59,15 @@ class EncryptedEndpoint {
     if (!envelope || envelope.topic !== this.#topic
       || !Number.isInteger(envelope.seq) || envelope.seq < 1
       || typeof envelope.iv !== 'string' || typeof envelope.ciphertext !== 'string'
-      || envelope.ciphertext.length > 1_000_000) return fail('WC_BAD_ENVELOPE');
+      || envelope.ciphertext.length > 1_000_000
+      || !/^[A-Za-z0-9+/]+={0,2}$/.test(envelope.iv) || envelope.iv.length % 4 !== 0
+      || !/^[A-Za-z0-9+/]+={0,2}$/.test(envelope.ciphertext)
+      || envelope.ciphertext.length % 4 !== 0
+      || unb64(envelope.iv).length !== 12
+      || b64(unb64(envelope.iv)) !== envelope.iv
+      || b64(unb64(envelope.ciphertext)) !== envelope.ciphertext) {
+      return fail('WC_BAD_ENVELOPE');
+    }
     if (this.#seenSeq.has(envelope.seq)) return fail('WC_ENVELOPE_REPLAY');
     const aad = new TextEncoder().encode(`${this.#topic}|${this.#origin}|${envelope.seq}`);
     try {
@@ -94,11 +102,17 @@ export function extractPsbtFromJsonRpc(rpc) {
   const params = rpc.params;
   if (!params || typeof params !== 'object' || Array.isArray(params)) return fail('WC_BAD_PARAMS');
   const candidates = [];
+  const chainClaims = new Set();
+  const encodingClaims = new Set();
   const collect = (obj, path) => {
     if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return;
     if ('confirmed' in obj || 'userApproved' in obj || 'confirmationToken' in obj) {
       candidates.push({ error: 'WC_DAPP_CANNOT_CONFIRM' }); return;
     }
+    // Conflicting wrapper claims never resolve silently: every chain /
+    // encoding asserted anywhere in the wrapper must agree exactly.
+    if (obj.chainId !== undefined) chainClaims.add(obj.chainId);
+    if (obj.psbtEncoding !== undefined) encodingClaims.add(obj.psbtEncoding);
     if (typeof obj.psbt === 'string') {
       candidates.push({ psbt: obj.psbt, encoding: obj.psbtEncoding ?? 'base64',
         chainId: obj.chainId ?? params.chainId, path });
@@ -110,6 +124,8 @@ export function extractPsbtFromJsonRpc(rpc) {
   collect(params.request, 'params.request');
   const bad = candidates.find((c) => c.error);
   if (bad) return fail(bad.error);
+  if (chainClaims.size > 1) return fail('WC_CHAIN_CONFLICT');
+  if (encodingClaims.size > 1) return fail('WC_ENCODING_CONFLICT');
   if (candidates.length === 0) return fail('WC_PSBT_MISSING');
   if (candidates.length > 1) return fail('WC_PSBT_AMBIGUOUS_WRAPPER');
   const { psbt, encoding, chainId } = candidates[0];
@@ -164,6 +180,8 @@ export class WalletConnectTransport {
       || chains.some((c) => !WC_TRANSPORT_CHAINS.includes(c))) return fail('WC_CHAIN_NOT_ALLOWED');
     if (!Array.isArray(methods) || methods.length === 0
       || methods.some((m) => !WC_TRANSPORT_METHODS.includes(m))) return fail('WC_METHOD_NOT_ALLOWED');
+    if (new Set(chains).size !== chains.length
+      || new Set(methods).size !== methods.length) return fail('WC_DUPLICATE_PERMISSION');
     const pending = { id, origin, chains: [...chains], methods: [...methods] };
     this.#pending.set(id, pending);
     return { ok: true, approvalPrompt: { dapp: proposer.name, origin,
@@ -172,10 +190,14 @@ export class WalletConnectTransport {
   }
 
   async approve(sessionId, { userApproved, ttlMs = 3_600_000 } = {}) {
+    const open = this.#failLock?.assertOpen(); if (open && !open.ok) return open;
     const pending = this.#pending.get(sessionId);
     if (!pending) return fail('WC_UNKNOWN_SESSION');
     this.#pending.delete(sessionId);
     if (userApproved !== true) return fail('USER_REJECTED_SESSION');
+    // NaN/Infinity/non-positive TTL previously produced expiresAt=NaN,
+    // which never compares <= now: a session that never expires.
+    if (!Number.isFinite(ttlMs) || ttlMs <= 0) return fail('WC_BAD_TTL');
     const topic = `kat-wc-${sessionId}`;
     const channel = await deriveChannel(topic, pending.origin);
     const session = { ...pending, topic, expiresAt: this.#now() + Math.min(ttlMs, 86_400_000),
@@ -191,7 +213,8 @@ export class WalletConnectTransport {
         // Harness-only UI simulation: approval is a LOCAL extension-UI call,
         // never a field on the wire envelope (audit fix 2026-12-13).
         if (opts.userApproved === true && res && res.status === 'PENDING_USER_CONFIRMATION') {
-          return this.confirmFromExtensionUi(sessionId, rpc.id, opts);
+          return this.confirmFromExtensionUi(sessionId, rpc.id,
+            { confirmedDisplay: res.display, ...opts });
         }
         return res;
       },
@@ -220,6 +243,15 @@ export class WalletConnectTransport {
       return fail('WC_ORIGIN_CHANGE_TERMINATED');
     }
     const rpcKey = `${sessionId}:${rpc?.id}`;
+    // Conflicting authorization guard, checked BEFORE rendering: a second
+    // request reusing an rpc id (pending or already signed) must never
+    // overwrite the pending render the user is reviewing — that was a
+    // silent-substitution path (benign shown, malicious signed).
+    if (this.#usedRpcIds.has(rpcKey) || this.#pendingSign.has(rpcKey)) {
+      await this.#failLock?.trip('WC_REQUEST_REPLAY');
+      return fail('WC_REQUEST_REPLAY');
+    }
+    if (this.#pendingSign.size >= 16) return fail('WC_TOO_MANY_PENDING');
     const extracted = extractPsbtFromJsonRpc(rpc);
     if (!extracted.ok) {
       await this.#failLock?.trip(`WC_PAYLOAD:${extracted.error}`);
@@ -231,7 +263,6 @@ export class WalletConnectTransport {
     const prep = await this.#hal.prepareRawPsbt(extracted.bytes,
       { chainId: extracted.parserChainId, account: this.#account });
     if (!prep.ok) return prep; // HAL already latched + Nexus stasis
-    if (this.#usedRpcIds.has(rpcKey)) return fail('WC_REQUEST_REPLAY');
     this.#pendingSign.set(rpcKey, { sessionId, bytes: extracted.bytes,
       parserChainId: extracted.parserChainId, chainId: extracted.chainId, display: prep.display });
     return { ok: true, status: 'PENDING_USER_CONFIRMATION', summary: prep.summary,
@@ -245,12 +276,24 @@ export class WalletConnectTransport {
     const pending = this.#pendingSign.get(rpcKey);
     if (!pending) return fail('WC_NO_PENDING_REQUEST');
     this.#pendingSign.delete(rpcKey);
+    const open = this.#failLock?.assertOpen(); if (open && !open.ok) return open;
+    const session = this.#sessions.get(sessionId);
+    if (!session) return fail('WC_UNKNOWN_SESSION');
+    if (session.expiresAt <= this.#now()) {
+      this.#sessions.delete(sessionId);
+      return fail('WC_SESSION_EXPIRED');
+    }
     if (userApproved !== true) return fail('USER_REJECTED');
+    // The extension UI must present the exact display it rendered;
+    // confirming blind (no display) is not an authorization.
+    if (!confirmedDisplay || typeof confirmedDisplay.renderHash !== 'string') {
+      return fail('WC_CONFIRMED_DISPLAY_REQUIRED');
+    }
     if (this.#usedRpcIds.has(rpcKey)) return fail('WC_REQUEST_REPLAY');
     this.#usedRpcIds.add(rpcKey); // burn before signing
     const signed = await this.#hal.signRawPsbt({ deviceId: this.#deviceId,
       bytes: pending.bytes, chainId: pending.parserChainId, account: this.#account,
-      display: confirmedDisplay ?? pending.display,
+      display: confirmedDisplay,
       userConfirmedOnDevice: userConfirmedOnDevice === true, userApproved: true });
     if (signed.ok) {
       await this.#audit?.append({ type: 'WC_TRANSPORT_SIGNED', sessionId,

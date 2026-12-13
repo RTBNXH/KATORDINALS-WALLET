@@ -18,16 +18,20 @@
     } catch { resolve({ state: 'UNAUTHORIZED', authorized: false }); }
   });
   async function handshake(chains) {
-    const begin = await send({ type: 'KAT_HANDSHAKE_BEGIN',
-      claimedOrigin: window.location.origin, chains });
-    if (!begin || begin.state !== 'CHALLENGE') return begin; // LOCKED / UNAUTHORIZED
+    // Ephemeral bridge key generated in the isolated world and registered
+    // with the background at BEGIN (chrome.runtime channel only, never
+    // page-visible); the ANSWER carries only the proof.
     const keyBytes = crypto.getRandomValues(new Uint8Array(32));
+    const begin = await send({ type: 'KAT_HANDSHAKE_BEGIN',
+      claimedOrigin: window.location.origin, chains,
+      sessionKeyHex: hex(keyBytes) });
+    if (!begin || begin.state !== 'CHALLENGE') return begin; // LOCKED / UNAUTHORIZED
     const key = await crypto.subtle.importKey('raw', keyBytes,
       { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
     const proof = hex(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(
       `KAT-HANDSHAKE|${begin.origin}|${begin.chains.join(',')}|${begin.nonce}`)));
     const answer = await send({ type: 'KAT_HANDSHAKE_ANSWER',
-      challengeId: begin.challengeId, sessionKeyHex: hex(keyBytes), proofHex: proof });
+      challengeId: begin.challengeId, proofHex: proof });
     if (!answer || answer.state !== 'PENDING_USER_CONSENT') return answer;
     // Consent modal is extension UI; bridge polls the decision channel in
     // full build. Scaffold: background returns AUTHORIZED via popup flow;

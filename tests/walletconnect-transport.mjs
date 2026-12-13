@@ -3,6 +3,7 @@ import { WalletConnectTransport, SimulatedRelay, extractPsbtFromJsonRpc,
   WC_TRANSPORT_ORIGINS } from '../walletconnect/src/transport.js';
 import { Hal } from '../hal/src/hal.js';
 import { buildPsbt, script } from '../hal/src/psbt-builder.js';
+import { hash160 } from '../hal/src/hash.js';
 import { createSimulatedTransport, createVendorAdapter } from '../hal/src/adapters.js';
 import { FailLock } from '../core/src/fail-lock.js';
 import { AuditLog } from '../core/src/audit-log.js';
@@ -14,14 +15,15 @@ const H = 0x80000000;
 const ACCOUNT = { masterFingerprint: 'a1b2c3d4', accountPath: [86+H, 3001+H, 0+H] };
 const PUB = new Uint8Array(33); PUB[0] = 0x02; PUB.fill(0x11, 1);
 const prog = (b, n=20) => new Uint8Array(n).fill(b);
+const OWN = hash160(PUB);
 const deriv = (branch, index=0) => ({ pubkey: PUB, fingerprint: 'a1b2c3d4',
   path: [...ACCOUNT.accountPath, branch, index] });
 const goodPsbt = () => buildPsbt({
   inputs: [{ prevTxid: 'aa'.repeat(32), vout: 1,
-    utxo: { valueSat: 100000, script: script.p2wpkh(prog(0x22)) }, derivations: [deriv(0,5)] }],
+    utxo: { valueSat: 100000, script: script.p2wpkh(OWN) }, derivations: [deriv(0,5)] }],
   outputs: [
     { valueSat: 60000, script: script.p2wpkh(prog(0x33)) },
-    { valueSat: 39000, script: script.p2wpkh(prog(0x22)), derivations: [deriv(1,0)] },
+    { valueSat: 39000, script: script.p2wpkh(OWN), derivations: [deriv(1,0)] },
   ] });
 const b64 = (bytes) => Buffer.from(bytes).toString('base64');
 const rpc = (psbtBytes, over = {}) => ({ jsonrpc: '2.0', id: over.id ?? 'rpc-00000001',
@@ -133,9 +135,9 @@ await test('parser barrier via transport: dust/nonstandard/mutated PSBT latch + 
   const { wc, lock, signals } = await rig();
   const session = await approvedSession(wc, 'wc-transport-barrier');
   const dust = buildPsbt({ inputs: [{ prevTxid: 'aa'.repeat(32), vout: 0,
-      utxo: { valueSat: 100000, script: script.p2wpkh(prog(0x22)) }, derivations: [deriv(0,5)] }],
+      utxo: { valueSat: 100000, script: script.p2wpkh(OWN) }, derivations: [deriv(0,5)] }],
     outputs: [{ valueSat: 100, script: script.p2wpkh(prog(0x33)) },
-      { valueSat: 98900, script: script.p2wpkh(prog(0x22)), derivations: [deriv(1,0)] }] });
+      { valueSat: 98900, script: script.p2wpkh(OWN), derivations: [deriv(1,0)] }] });
   const r = await session.sendFromDapp(rpc(dust), { userApproved: true, userConfirmedOnDevice: true });
   assert.equal(r.error, 'PSBT_DUST_OUTPUT');
   assert.equal(r.nexusStasis, true);

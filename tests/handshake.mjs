@@ -22,11 +22,12 @@ function authority(signals = []) {
 const PSBT = { summary: 'KAT portal test signature — no funds move',
   recipient: 'kat1regtestaccount000', amount: '0', fee: '0.0001', inputs: 1, outputs: 1 };
 async function toConsent(a, { origin = GOOD, chains = ['kat:regtest'] } = {}) {
-  const begin = a.beginHandshake({ claimedOrigin: origin, senderOrigin: origin, chains });
+  const key = randomHex(32); // registered at begin, never sent with proof
+  const begin = a.beginHandshake({ claimedOrigin: origin, senderOrigin: origin,
+    chains, sessionKeyHex: key });
   assert.equal(begin.state, 'CHALLENGE');
-  const key = randomHex(32);
   const proof = mac(key, `KAT-HANDSHAKE|${begin.origin}|${begin.chains.join(',')}|${begin.nonce}`);
-  return a.answerChallenge({ challengeId: begin.challengeId, sessionKeyHex: key,
+  return a.answerChallenge({ challengeId: begin.challengeId,
     proofHex: proof, senderOrigin: origin, psbt: PSBT });
 }
 
@@ -49,7 +50,9 @@ async function toConsent(a, { origin = GOOD, chains = ['kat:regtest'] } = {}) {
   const auth = a.decideConsent(consent2.consentId,
     { userApproved: true, fromExtensionUi: true });
   assert.equal(auth.state, 'AUTHORIZED');
-  const provider = a.exposeProvider(auth.sessionId, (m, p, sid) => ({ m, sid }));
+  const provider = a.exposeProvider(auth.sessionId, (m, p, sid) => ({ m, sid }), GOOD);
+  assert.equal(a.exposeProvider(auth.sessionId, () => {}, 'https://evil.example'), null,
+    'sessionId alone does not expose provider from another origin');
   assert.equal(provider.isKatordinalsWallet, true);
   assert.ok(Object.isFrozen(provider));
   assert.equal(a.authorizeRequest({ sessionId: auth.sessionId,
@@ -79,18 +82,20 @@ async function toConsent(a, { origin = GOOD, chains = ['kat:regtest'] } = {}) {
 // 3. Forged/replayed proof, origin switch mid-handshake, expired challenge.
 {
   const signals = []; const a = authority(signals);
-  const begin = a.beginHandshake({ claimedOrigin: GOOD, senderOrigin: GOOD, chains: ['kat:regtest'] });
+  const begin = a.beginHandshake({ claimedOrigin: GOOD, senderOrigin: GOOD,
+    chains: ['kat:regtest'], sessionKeyHex: randomHex(32) });
   const forged = await a.answerChallenge({ challengeId: begin.challengeId,
-    sessionKeyHex: randomHex(32), proofHex: randomHex(32), senderOrigin: GOOD });
+    proofHex: randomHex(32), senderOrigin: GOOD });
   assert.equal(forged, UNAUTHORIZED_STATE);
   const replay = await a.answerChallenge({ challengeId: begin.challengeId,
-    sessionKeyHex: randomHex(32), proofHex: randomHex(32), senderOrigin: GOOD });
+    proofHex: randomHex(32), senderOrigin: GOOD });
   assert.equal(replay, UNAUTHORIZED_STATE, 'challenge single-use');
-  const b2 = a.beginHandshake({ claimedOrigin: GOOD, senderOrigin: GOOD, chains: ['kat:regtest'] });
   const key = randomHex(32);
+  const b2 = a.beginHandshake({ claimedOrigin: GOOD, senderOrigin: GOOD,
+    chains: ['kat:regtest'], sessionKeyHex: key });
   const proof = mac(key, `KAT-HANDSHAKE|${b2.origin}|kat:regtest|${b2.nonce}`);
   const switched = await a.answerChallenge({ challengeId: b2.challengeId,
-    sessionKeyHex: key, proofHex: proof, senderOrigin: 'https://8ie8ieengine.xyz' });
+    proofHex: proof, senderOrigin: 'https://8ie8ieengine.xyz' });
   assert.equal(switched, UNAUTHORIZED_STATE, 'origin switch rejected');
   assert.ok(signals.length >= 3);
   ok('forged/replayed proof + origin switch fail closed');

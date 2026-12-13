@@ -5,7 +5,7 @@ import { validatePsbtPacket } from './psbt.js';
 import { parsePsbt, verifyRenderBinding, PsbtParseError } from './psbt-parser.js';
 
 export class Hal {
-  #adapters; #failLock; #audit; #usedNonces = new Set(); #now; #onNexusSyncBreak;
+  #adapters; #failLock; #audit; #usedNonces = new Set(); #usedRenderHashes = new Set(); #now; #onNexusSyncBreak;
   constructor({ adapters = {}, failLock = null, audit = null, now = () => Date.now(),
     onNexusSyncBreak = null } = {}) {
     this.#adapters = adapters; this.#failLock = failLock; this.#audit = audit; this.#now = now;
@@ -50,11 +50,30 @@ export class Hal {
       if (e instanceof PsbtParseError) return this.#barrierTrip(e.code);
       return this.#barrierTrip('PSBT_PARSER_EXCEPTION');
     }
-    const res = await adapter.signPsbt({ canonical: analysis.psbtHash,
+    // Single-use authorization: the rendered hash is reserved before the
+    // adapter await (concurrent replay cannot race) and burned on success.
+    // Re-signing the identical PSBT under the same render is replay, never
+    // a second silent authorization. Released only if the adapter refuses.
+    if (this.#usedRenderHashes.has(analysis.renderHash)) {
+      await this.#failLock?.trip('SIGNING_REPLAY_ATTEMPT');
+      try { this.#onNexusSyncBreak?.({ type: 'NEXUS_TREASURY_SYNC_BREAK',
+        reason: 'PSBT_AUTHORIZATION_REPLAY', stasisLocked: true }); } catch { /* signal must not unblock */ }
+      return { ok: false, error: 'PSBT_AUTHORIZATION_REPLAY', halted: true, nexusStasis: true };
+    }
+    this.#usedRenderHashes.add(analysis.renderHash);
+    let res;
+    try {
+      res = await adapter.signPsbt({ canonical: analysis.psbtHash,
       bytes, display, chainId, account,
       fingerprint: analysis.renderHash, displayedFingerprint: display.renderHash,
-      userConfirmedOnDevice });
+        userConfirmedOnDevice });
+    } catch {
+      this.#usedRenderHashes.delete(analysis.renderHash);
+      await this.#failLock?.trip('HAL_ADAPTER_EXCEPTION');
+      return { ok: false, error: 'HAL_ADAPTER_EXCEPTION', halted: true };
+    }
     if (!res.ok) {
+      this.#usedRenderHashes.delete(analysis.renderHash); // refusal releases
       if (res.error === 'DEVICE_FINGERPRINT_MISMATCH') await this.#failLock?.trip('SIGNING_REDIRECT_ATTEMPT');
       await this.#audit?.append({ type: 'HAL_SIGN_REJECTED', device: deviceId, result: res.error, payloadType: 'PSBT' });
       return res;
