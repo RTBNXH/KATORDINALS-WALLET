@@ -1,6 +1,8 @@
 # KATORDINALS Provider API (portal integration stub)
 
-Inject `katordinals-provider.js` into portal `index.html` (not yet integrated).
+Portal `index.html` (kat-five-guardians, post-freeze) now detects the
+injected `window.katordinals` provider and wires Connect/signing
+request-only; the extension content bridge performs injection.
 Exposes frozen `window.katordinals`:
 
 - `getAccounts()` → `{ accounts: [publicId] }` (locked vault rejects)

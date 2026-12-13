@@ -10,3 +10,4 @@ Pre-audit scaffold — **mainnet gated pending external audit**. No real keys/se
 - Tests: `node tests/run.mjs`
 - Core/HAL/WalletConnect report: `WALLET-CORE-HAL-WALLETCONNECT-2026-12-13.md`
 - Full tests: `npm test`
+- Portal integration: `tests/portal-integration.mjs` (cross-repo, simulated WC, RELAY_NOT_CONFIGURED)
