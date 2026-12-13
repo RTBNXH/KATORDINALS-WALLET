@@ -51,6 +51,7 @@ export class Hal {
       return this.#barrierTrip('PSBT_PARSER_EXCEPTION');
     }
     const res = await adapter.signPsbt({ canonical: analysis.psbtHash,
+      bytes, display, chainId, account,
       fingerprint: analysis.renderHash, displayedFingerprint: display.renderHash,
       userConfirmedOnDevice });
     if (!res.ok) {

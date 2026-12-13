@@ -5,6 +5,7 @@
 // on-device, only the signature returns. Simulated HID devices exercise
 // the identical path in tests; no real device/SDK claims.
 import { validatePsbtPacket } from './psbt.js';
+import { parsePsbt, verifyRenderBinding, PsbtParseError } from './psbt-parser.js';
 
 export const HID_VENDOR_FILTERS = Object.freeze({
   ledger: Object.freeze([{ vendorId: 0x2c97 }]),
@@ -85,7 +86,56 @@ export function createWebHidBridge({ navigatorHid, vendor, now = Date.now } = {}
       return { ok: true, signature, vendor, transport: 'webhid',
         summary: v.summary, chunks: chunkBytes(bytes).length };
     },
+    // Raw-PSBT path: hardware receives bytes ONLY after the immutable
+    // parser + human-render binding verify inside this bridge. The device
+    // signs exactly what the human saw; any anomaly = zero reports sent.
+    async signVerifiedRawPsbt({ bytes, display, chainId, account = null,
+      userConfirmedOnDevice } = {}) {
+      if (!device?.opened) return fail('HID_DEVICE_NOT_CONNECTED');
+      if (userConfirmedOnDevice !== true) return fail('DEVICE_CONFIRMATION_REQUIRED');
+      let analysis;
+      try {
+        verifyRenderBinding(bytes, display, chainId);
+        analysis = parsePsbt(bytes, { chainId, account });
+        if (analysis.renderHash !== display.renderHash) {
+          throw new PsbtParseError('PSBT_RENDER_BINDING_BROKEN');
+        }
+      } catch (e) {
+        return fail(e instanceof PsbtParseError ? e.code : 'PSBT_PARSER_EXCEPTION');
+      }
+      const chunks = chunkBytes(bytes);
+      for (const [i, chunk] of chunks.entries()) {
+        await device.sendReport(i % 256, chunk);
+      }
+      const signature = await device.signDigest();
+      return { ok: true, signature, vendor, transport: 'webhid',
+        summary: analysis.display.lines.join('\n'), feeSat: analysis.feeSat,
+        feeRateSatVb: analysis.feeRateSatVb, renderHash: analysis.renderHash,
+        chunks: chunks.length };
+    },
     async disconnect() { await device?.close?.(); device = null; return { ok: true }; },
     get connected() { return !!device?.opened; },
+  });
+}
+
+// HAL adapter backed exclusively by the WebHID bridge. Refuses the legacy
+// packet/canonical path: raw bytes + human display are mandatory, and the
+// displayed fingerprint must equal the render hash being signed.
+export function createWebHidHalAdapter(vendor, navigatorHid, opts = {}) {
+  const bridge = createWebHidBridge({ navigatorHid, vendor, ...opts });
+  return Object.freeze({
+    id: vendor, vendor, transportKind: 'webhid', simulated: true, bridge,
+    clickHandler: (onResult) => bridge.clickHandler(onResult),
+    get connected() { return bridge.connected; },
+    async signPsbt({ bytes, display, chainId, account, fingerprint,
+      displayedFingerprint, userConfirmedOnDevice } = {}) {
+      if (!bytes || !display) return fail('PSBT_RAW_RENDER_REQUIRED');
+      if (!fingerprint || fingerprint !== displayedFingerprint
+        || fingerprint !== display.renderHash) {
+        return fail('DEVICE_FINGERPRINT_MISMATCH');
+      }
+      return bridge.signVerifiedRawPsbt({ bytes, display, chainId, account,
+        userConfirmedOnDevice });
+    },
   });
 }

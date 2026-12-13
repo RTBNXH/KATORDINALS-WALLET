@@ -63,8 +63,9 @@ await test('HAL: all 4 vendor adapters simulated sign; transport rules enforced'
       userConfirmedOnDevice: true, userApproved: true });
     assert.equal(r.error, 'DEVICE_NOT_CONNECTED');
     await transport.connect();
-    r = await hal.sign({ deviceId: id, packet: packet(`nonce-${id}-00000000002`),
-      displayedFingerprint: (await hal.prepare(packet(`nonce-${id}-00000000002`))).fingerprint,
+    const p2 = packet(`nonce-${id}-00000000002`); // same object: expiresAt is fingerprinted
+    r = await hal.sign({ deviceId: id, packet: p2,
+      displayedFingerprint: (await hal.prepare(p2)).fingerprint,
       userConfirmedOnDevice: true, userApproved: true });
     assert.equal(r.ok, true, id); assert.match(r.signature, /^SIMULATED-/);
   }
