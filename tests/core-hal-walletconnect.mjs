@@ -6,7 +6,7 @@ import { AuditLog } from '../core/src/audit-log.js';
 import { validatePsbtPacket } from '../hal/src/psbt.js';
 import { VENDOR_ADAPTERS, createSimulatedTransport, createVendorAdapter } from '../hal/src/adapters.js';
 import { Hal } from '../hal/src/hal.js';
-import { WalletConnectSessions, translateRequest } from '../walletconnect/src/session.js';
+import { WalletConnectSessions, translateRequest, WC_CHAINS, WC_METHODS } from '../walletconnect/src/session.js';
 
 let passed = 0;
 const test = async (name, fn) => { await fn(); passed++; console.log(`ok ${name}`); };
@@ -105,29 +105,32 @@ const wcSetup = () => {
 const proposal = (id = 'wc-session-00000001') => ({
   id, origin: 'https://rtbnxh.github.io',
   proposer: { name: 'Example dApp', url: 'https://rtbnxh.github.io' },
-  chains: ['eip155:11155111', 'kat:regtest'],
-  methods: ['personal_sign', 'kat_signPsbt'], events: ['accountsChanged'],
+  chains: ['kat:regtest'],
+  methods: ['kat_signPsbt'], events: ['accountsChanged'],
 });
 
 await test('WalletConnect: approval workflow, human-readable sign, no token caching, kill switch', async () => {
   const { wc } = wcSetup();
   const prop = await wc.propose(proposal());
   assert.equal(prop.ok, true);
-  assert.deepEqual(prop.approvalPrompt.chains, ['eip155:11155111', 'kat:regtest']);
+  assert.deepEqual(prop.approvalPrompt.chains, ['kat:regtest']);
+  assert.deepEqual(prop.approvalPrompt.methods, ['kat_signPsbt']);
+  assert.deepEqual([...WC_CHAINS], ['kat:regtest', 'kat:testnet']);
+  assert.deepEqual([...WC_METHODS], ['kat_signPsbt']);
   assert.equal((await wc.approve(prop._pending, { userApproved: false })).ok, false);
   assert.equal((await wc.approve(prop._pending, { userApproved: true })).ok, true);
   const pending = await wc.request({ sessionId: 'wc-session-00000001', requestId: 'wc-req-00000001',
-    origin: 'https://rtbnxh.github.io', chainId: 'eip155:11155111', method: 'personal_sign',
-    params: { message: 'Login to Example dApp' }, userApproved: false });
+    origin: 'https://rtbnxh.github.io', chainId: 'kat:regtest', method: 'kat_signPsbt',
+    params: { packet: packet('nonce-wc-00000000001') }, userApproved: false });
   assert.equal(pending.status, 'PENDING_USER_CONFIRMATION');
-  assert.match(pending.summary, /Login to Example/);
+  assert.match(pending.summary, /49000/);
   const signed = await wc.request({ sessionId: 'wc-session-00000001', requestId: 'wc-req-00000001',
-    origin: 'https://rtbnxh.github.io', chainId: 'eip155:11155111', method: 'personal_sign',
-    params: { message: 'Login to Example dApp' }, userApproved: true });
+    origin: 'https://rtbnxh.github.io', chainId: 'kat:regtest', method: 'kat_signPsbt',
+    params: { packet: packet('nonce-wc-00000000001') }, userApproved: true });
   assert.equal(signed.ok, true);
   const replay = await wc.request({ sessionId: 'wc-session-00000001', requestId: 'wc-req-00000001',
-    origin: 'https://rtbnxh.github.io', chainId: 'eip155:11155111', method: 'personal_sign',
-    params: { message: 'Login to Example dApp' }, userApproved: true });
+    origin: 'https://rtbnxh.github.io', chainId: 'kat:regtest', method: 'kat_signPsbt',
+    params: { packet: packet('nonce-wc-00000000001') }, userApproved: true });
   assert.equal(replay.error, 'WC_REQUEST_REPLAY');
   const snap = JSON.stringify(wc.snapshotForTest());
   assert.ok(!/token|secret|private|credential/i.test(snap));
@@ -135,7 +138,7 @@ await test('WalletConnect: approval workflow, human-readable sign, no token cach
   assert.equal(wc.activeCount, 0);
 });
 
-await test('WalletConnect adversarial: spoofed provenance, mainnet, blind sign, origin change halt', async () => {
+await test('WalletConnect adversarial: spoofed provenance, mainnet/EVM pruned, origin change halt', async () => {
   const { wc, lock } = wcSetup();
   const spoof = proposal('wc-session-spoof001');
   spoof.proposer.url = 'https://dapp.example.com.evil.com';
@@ -144,15 +147,24 @@ await test('WalletConnect adversarial: spoofed provenance, mainnet, blind sign, 
   await lock.operatorReset({ operatorAuthenticated: true });
   const mainnet = proposal('wc-session-mainnet1'); mainnet.chains = ['eip155:1'];
   assert.equal((await wc.propose(mainnet)).error, 'WC_CHAIN_NOT_ALLOWED');
-  assert.equal(translateRequest('personal_sign', { message: '0xdeadbeef' }).error, 'WC_BLIND_SIGNING_REJECTED');
+  const sepolia = proposal('wc-session-sepolia1'); sepolia.chains = ['eip155:11155111'];
+  assert.equal((await wc.propose(sepolia)).error, 'WC_CHAIN_NOT_ALLOWED');
+  const evmMethods = proposal('wc-session-evmmeth1');
+  evmMethods.methods = ['personal_sign', 'eth_sendTransaction'];
+  assert.equal((await wc.propose(evmMethods)).error, 'WC_METHOD_NOT_ALLOWED');
+  // Legacy EVM methods reject outright, readable or not: zero fallback.
+  assert.equal(translateRequest('personal_sign', { message: 'Login to Example dApp' }).error,
+    'WC_METHOD_NOT_ALLOWED');
+  assert.equal(translateRequest('personal_sign', { message: '0xdeadbeef' }).error,
+    'WC_METHOD_NOT_ALLOWED');
   assert.equal(translateRequest('eth_sendTransaction',
-    { to: '0x' + '1'.repeat(40), valueWei: '1000', data: '0xa9059cbb' }).error,
-    'WC_CONTRACT_DATA_NOT_SUPPORTED');
+    { to: '0x' + '1'.repeat(40), valueWei: '1000', data: '0x' }).error,
+    'WC_METHOD_NOT_ALLOWED');
   const prop = await wc.propose(proposal('wc-session-origin01'));
   await wc.approve(prop._pending, { userApproved: true });
   const changed = await wc.request({ sessionId: 'wc-session-origin01', requestId: 'wc-req-origin001',
-    origin: 'https://evil.example.com', chainId: 'kat:regtest', method: 'personal_sign',
-    params: { message: 'hi there readable' }, userApproved: true });
+    origin: 'https://evil.example.com', chainId: 'kat:regtest', method: 'kat_signPsbt',
+    params: { packet: packet('nonce-wc-origin00001') }, userApproved: true });
   assert.equal(changed.error, 'WC_ORIGIN_CHANGE_TERMINATED');
   assert.equal(wc.activeCount, 0);
   assert.equal(lock.halted, true);

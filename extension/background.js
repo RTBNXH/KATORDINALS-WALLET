@@ -89,6 +89,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   return true; // async response
 });
 
-// Production unlock (passphrase -> KDF -> decrypt keystore in-memory only) is
-// design-gated pending external audit. No key generation/persistence in scaffold.
-// handshake.unlock() is called by that future unlock flow alongside vault unlock.
+// Production unlock flow lives in core/src/keystore-unlock.js (operator-
+// confirmed, PBKDF2-HMAC-SHA256 pinned at 600,000, AES-256-GCM blob from
+// chrome.storage.local, material in private-field memory only, zero-fill
+// on lock/timeout). It is NOT yet wired to popup passphrase UI or a signer
+// here — that wiring plus external audit gate any real-key use. When wired,
+// handshake.unlock() is called alongside keystore unlock, extension UI only.

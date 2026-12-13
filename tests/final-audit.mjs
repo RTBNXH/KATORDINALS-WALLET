@@ -1,7 +1,7 @@
 // Final audit regressions (2026-12-13): legacy WC allowlist/forged pending,
 // wire-envelope self-approval, origin edge cases.
 import assert from 'node:assert';
-import { WalletConnectSessions } from '../walletconnect/src/session.js';
+import { WalletConnectSessions, WC_CHAINS, WC_METHODS, translateRequest } from '../walletconnect/src/session.js';
 import { WalletConnectTransport } from '../walletconnect/src/transport.js';
 import { isOriginAllowed } from '../extension/src/origin.js';
 import { Hal } from '../hal/src/hal.js';
@@ -30,8 +30,24 @@ await test('audit: legacy WC arbitrary origin + forged pending rejected, zero si
     chains: ['kat:regtest'], methods: ['kat_signPsbt'] });
   assert.equal(p.error, 'WC_ORIGIN_NOT_ALLOWLISTED');
   const forged = await wc.approve({ id: 'audit-wc-forged1', origin: 'https://rtbnxh.github.io',
-    chains: ['kat:regtest'], methods: ['personal_sign'], events: [] }, { userApproved: true });
+    chains: ['kat:regtest'], methods: ['kat_signPsbt'], events: [] }, { userApproved: true });
   assert.equal(forged.ok, false);
+  assert.equal(signed, 0);
+  // Legacy EVM pruned: chains/methods gone, proposals + translation reject.
+  assert.deepEqual([...WC_CHAINS], ['kat:regtest', 'kat:testnet']);
+  assert.deepEqual([...WC_METHODS], ['kat_signPsbt']);
+  const evmChain = await wc.propose({ id: 'audit-wc-evm0001', origin: 'https://rtbnxh.github.io',
+    proposer: { name: 'Evil', url: 'https://rtbnxh.github.io' },
+    chains: ['eip155:11155111'], methods: ['kat_signPsbt'] });
+  assert.equal(evmChain.error, 'WC_CHAIN_NOT_ALLOWED');
+  const evmMethod = await wc.propose({ id: 'audit-wc-evm0002', origin: 'https://rtbnxh.github.io',
+    proposer: { name: 'Evil', url: 'https://rtbnxh.github.io' },
+    chains: ['kat:regtest'], methods: ['personal_sign', 'eth_sendTransaction'] });
+  assert.equal(evmMethod.error, 'WC_METHOD_NOT_ALLOWED');
+  assert.equal(translateRequest('personal_sign', { message: 'readable text' }).error,
+    'WC_METHOD_NOT_ALLOWED');
+  assert.equal(translateRequest('eth_sendTransaction',
+    { to: '0x' + '1'.repeat(40), valueWei: '1', data: '0x' }).error, 'WC_METHOD_NOT_ALLOWED');
   assert.equal(signed, 0);
 });
 

@@ -5,7 +5,7 @@
 import assert from 'node:assert';
 import { existsSync, readFileSync } from 'node:fs';
 import vm from 'node:vm';
-import { WalletConnectSessions, WC_CHAINS } from '../walletconnect/src/session.js';
+import { WalletConnectSessions, WC_CHAINS, WC_METHODS, translateRequest } from '../walletconnect/src/session.js';
 
 const portalPath = new URL('../../kat-five-guardians/website/index.html', import.meta.url);
 if (!existsSync(portalPath)) {
@@ -46,7 +46,13 @@ let n = 0; const ok = (name) => { n++; console.log('ok', name); };
   btns[2].click();
   assert.ok(els['kw-prompt'].textContent.includes('RELAY_NOT_CONFIGURED'));
   assert.ok(els['kw-prompt'].textContent.includes('Chains: kat:regtest'));
-  assert.ok(els['kw-prompt'].textContent.includes('kat_signPsbt, personal_sign'));
+  // Legacy EVM pruned 2026-12-13: portal prompt must offer kat_signPsbt
+  // only. DEPENDENCY: guardians sibling must match in website/index.html
+  // (methods:["kat_signPsbt"]); this assertion is the new expectation.
+  assert.ok(els['kw-prompt'].textContent.includes('Permissions (methods): kat_signPsbt\n'),
+    'portal prompt methods kat_signPsbt only');
+  assert.ok(!els['kw-prompt'].textContent.includes('personal_sign'));
+  assert.ok(!els['kw-prompt'].textContent.includes('eth_sendTransaction'));
   assert.ok(els['kw-prompt'].textContent.includes('https://rtbnxh.github.io'));
   btns[3].click(); assert.equal(W.sessions(), 1);
   btns[5].click(); assert.equal(W.sessions(), 0, 'kill switch revokes');
@@ -95,14 +101,24 @@ let n = 0; const ok = (name) => { n++; console.log('ok', name); };
 // 4. WalletConnect session model with portal origin/chains: identical guardrails.
 {
   assert.ok(!WC_CHAINS.some((c) => c.includes('mainnet')), 'no mainnet WC chain');
+  assert.deepEqual([...WC_CHAINS], ['kat:regtest', 'kat:testnet']);
+  assert.deepEqual([...WC_METHODS], ['kat_signPsbt']);
+  assert.equal(translateRequest('personal_sign', { message: 'hi' }).error, 'WC_METHOD_NOT_ALLOWED');
+  assert.equal(translateRequest('eth_sendTransaction', { to: '0x' + '1'.repeat(40) }).error,
+    'WC_METHOD_NOT_ALLOWED');
   const wc = new WalletConnectSessions({ sign: async () => 'sig' });
   const bad = await wc.propose({ id: 'portal-session-1', origin: 'https://rtbnxh.github.io',
     proposer: { name: '8IE8IE Engine', url: 'https://rtbnxh.github.io' },
     chains: ['kat:mainnet'], methods: ['kat_signPsbt'] });
   assert.equal(bad.ok, false); assert.equal(bad.error, 'WC_CHAIN_NOT_ALLOWED');
+  const evm = await wc.propose({ id: 'portal-session-evm1', origin: 'https://rtbnxh.github.io',
+    proposer: { name: '8IE8IE Engine', url: 'https://rtbnxh.github.io' },
+    chains: ['eip155:11155111'], methods: ['personal_sign'] });
+  assert.equal(evm.ok, false);
+  assert.ok(['WC_CHAIN_NOT_ALLOWED', 'WC_METHOD_NOT_ALLOWED'].includes(evm.error));
   const good = await wc.propose({ id: 'portal-session-1', origin: 'https://rtbnxh.github.io',
     proposer: { name: '8IE8IE Engine', url: 'https://rtbnxh.github.io' },
-    chains: ['kat:regtest'], methods: ['kat_signPsbt', 'personal_sign'],
+    chains: ['kat:regtest'], methods: ['kat_signPsbt'],
     events: ['accountsChanged', 'chainChanged'] });
   assert.equal(good.ok, true);
   assert.deepEqual(good.approvalPrompt.chains, ['kat:regtest']);

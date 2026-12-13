@@ -4,8 +4,11 @@
 import { validatePsbtPacket } from '../../hal/src/psbt.js';
 import { isOriginAllowed, normalizeOrigin } from '../../extension/src/origin.js';
 
-export const WC_CHAINS = Object.freeze(['eip155:11155111', 'kat:regtest', 'kat:testnet']); // no mainnet
-export const WC_METHODS = Object.freeze(['personal_sign', 'eth_sendTransaction', 'kat_signPsbt']);
+// KAT-only surface (legacy EVM pruned 2026-12-13): no EVM chains, no EVM
+// methods, no translation fallback. Anything outside these lists rejects
+// with WC_CHAIN_NOT_ALLOWED / WC_METHOD_NOT_ALLOWED, fail closed.
+export const WC_CHAINS = Object.freeze(['kat:regtest', 'kat:testnet']); // no mainnet
+export const WC_METHODS = Object.freeze(['kat_signPsbt']);
 export const WC_EVENTS = Object.freeze(['accountsChanged', 'chainChanged']);
 const fail = (error) => ({ ok: false, error });
 
@@ -17,25 +20,12 @@ function originOf(url) {
   } catch { return null; }
 }
 
-// Translate a request into human-readable parameters. Unknown/blind payloads reject.
+// Translate a request into human-readable parameters. Only kat_signPsbt
+// exists; every other method (including legacy EVM methods) rejects with
+// WC_METHOD_NOT_ALLOWED before params are even inspected — zero fallback.
 export function translateRequest(method, params, now = Date.now()) {
   if (!WC_METHODS.includes(method)) return fail('WC_METHOD_NOT_ALLOWED');
   if (!params || typeof params !== 'object' || Array.isArray(params)) return fail('WC_BAD_PARAMS');
-  if (method === 'personal_sign') {
-    if (typeof params.message !== 'string' || params.message.length === 0 || params.message.length > 2000) {
-      return fail('WC_BAD_MESSAGE');
-    }
-    // Reject hex-blob blind signing: user must see readable text.
-    if (/^0x[0-9a-fA-F]+$/.test(params.message.trim())) return fail('WC_BLIND_SIGNING_REJECTED');
-    return { ok: true, summary: `Sign message:\n${params.message}`, payloadType: 'EIP155_PERSONAL_SIGN' };
-  }
-  if (method === 'eth_sendTransaction') {
-    const { to, valueWei, data } = params;
-    if (typeof to !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(to)) return fail('WC_BAD_RECIPIENT');
-    if (typeof valueWei !== 'string' || !/^\d+$/.test(valueWei)) return fail('WC_BAD_VALUE');
-    if (data !== undefined && data !== '0x') return fail('WC_CONTRACT_DATA_NOT_SUPPORTED');
-    return { ok: true, summary: `Send ${valueWei} wei to ${to}`, payloadType: 'EIP155_TRANSACTION' };
-  }
   const v = validatePsbtPacket(params.packet, now);
   if (!v.ok) return v;
   return { ok: true, summary: v.summary, payloadType: 'KAT_PSBT', canonical: v.canonical };
