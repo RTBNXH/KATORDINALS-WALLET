@@ -30,6 +30,10 @@ export class Vault {
 
   // Entry point for page-originated IPC. sender = { origin, frameId, topOrigin, embedded }
   async handlePageMessage(msg, sender = {}) {
+    try { return await this.#handle(msg, sender); }
+    catch { return { ok: false, error: 'VAULT_INTERNAL_FAIL_CLOSED' }; }
+  }
+  async #handle(msg, sender) {
     const v = validateIpcMessage(msg);
     if (!v.ok) return v;
     const { id, method, params } = v.value;
@@ -54,12 +58,22 @@ export class Vault {
       if (!payload.ok) return payload;
       if (payload.fields.expiresAt <= this.#now()) return { ok: false, error: 'PAYLOAD_EXPIRED' };
       if (this.#usedNonces.has(payload.fields.nonce)) return { ok: false, error: 'NONCE_REPLAY' };
+      if (this.#pending.has(id)) return { ok: false, error: 'DUPLICATE_REQUEST_ID' };
+      for (const p of this.#pending.values()) {
+        if (p.nonce === payload.fields.nonce) return { ok: false, error: 'NONCE_ALREADY_PENDING' };
+      }
       if (this.#pending.size >= 16) return { ok: false, error: 'TOO_MANY_PENDING' };
-      this.#pending.set(id, { canonical: payload.canonical, nonce: payload.fields.nonce, summary: payload.fields.summary });
+      this.#pending.set(id, { canonical: payload.canonical, nonce: payload.fields.nonce, summary: payload.fields.summary, expiresAt: payload.fields.expiresAt, origin: sender.origin });
       // Prompt is rendered by extension UI (popup), displaying summary verbatim.
       return { ok: true, result: { status: 'PENDING_USER_CONFIRMATION', requestId: id, summary: payload.fields.summary } };
     }
     return { ok: false, error: 'IPC_UNKNOWN_METHOD' };
+  }
+
+  // Extension-UI-only cancellation (mid-prompt close/cancel). Page cannot call this.
+  cancelFromExtensionUi(requestId) {
+    if (!this.#pending.delete(requestId)) return { ok: false, error: 'NO_PENDING_REQUEST' };
+    return { ok: true, result: { cancelled: requestId } };
   }
 
   // Only extension UI context may call this (background enforces sender.id === runtime.id).
@@ -69,10 +83,17 @@ export class Vault {
     this.#pending.delete(requestId);
     if (userApproved !== true) return { ok: false, error: 'USER_REJECTED' };
     if (this.#locked || !this.#signer) return { ok: false, error: 'VAULT_LOCKED' };
+    if (pending.expiresAt <= this.#now()) return { ok: false, error: 'PAYLOAD_EXPIRED_AT_CONFIRM' };
     if (this.#usedNonces.has(pending.nonce)) return { ok: false, error: 'NONCE_REPLAY' };
     if (this.#usedNonces.size >= MAX_NONCES) return { ok: false, error: 'NONCE_STORE_FULL_FAIL_CLOSED' };
     this.#usedNonces.add(pending.nonce); // burn nonce before signing: replay-proof even on error
-    const signature = await this.#signer.sign(pending.canonical);
+    const signer = this.#signer;
+    let signature;
+    try { signature = await signer.sign(pending.canonical); }
+    catch { return { ok: false, error: 'SIGNER_FAILED_FAIL_CLOSED' }; }
+    // Lock (or signer swap) during async signing discards the signature.
+    if (this.#locked || this.#signer !== signer) return { ok: false, error: 'VAULT_LOCKED_DURING_SIGN' };
+    if (typeof signature !== 'string' || signature.length === 0) return { ok: false, error: 'SIGNER_BAD_OUTPUT' };
     return { ok: true, result: { signature, canonical: pending.canonical } };
   }
 }

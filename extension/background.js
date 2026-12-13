@@ -19,14 +19,21 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         armAutoLock();
         return sendResponse(await vault.confirmFromExtensionUi(msg.requestId, { userApproved: msg.userApproved === true }));
       }
+      if (msg && msg.type === 'KAT_CANCEL_FROM_UI') {
+        if (!fromExtensionUi) return sendResponse({ ok: false, error: 'CANCEL_UI_ONLY' });
+        return sendResponse(vault.cancelFromExtensionUi(msg.requestId));
+      }
       if (msg && msg.type === 'KAT_LOCK') {
         if (!fromExtensionUi) return sendResponse({ ok: false, error: 'LOCK_UI_ONLY' });
         return sendResponse(vault.lock());
       }
       // Page-originated request: derive origin from sender, never from message body.
       const senderOrigin = sender.origin || (sender.url ? new URL(sender.url).origin : null);
+      let topOrigin;
+      try { topOrigin = sender.tab?.url ? new URL(sender.tab.url).origin : undefined; } catch { topOrigin = 'invalid'; }
       const result = await vault.handlePageMessage(msg, {
         origin: senderOrigin,
+        topOrigin,
         frameId: sender.frameId,
         embedded: sender.frameId !== 0,
       });

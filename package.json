@@ -1,1 +1,10 @@
-{"description":"KATORDINALS WALLET pre-audit scaffold","name":"katordinals-wallet","private":true,"scripts":{"test":"node tests/run.mjs"},"type":"module","version":"0.1.0"}
+{
+  "description": "KATORDINALS WALLET pre-audit scaffold",
+  "name": "katordinals-wallet",
+  "private": true,
+  "scripts": {
+    "test": "node tests/run.mjs && node tests/adversarial.mjs && node tools/node-broadcast-simulation.mjs"
+  },
+  "type": "module",
+  "version": "0.1.0"
+}
