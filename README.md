@@ -8,3 +8,5 @@ Pre-audit scaffold — **mainnet gated pending external audit**. No real keys/se
 - Security policy: `SECURITY.md`
 - Provider API: `provider/PROVIDER-API.md`
 - Tests: `node tests/run.mjs`
+- Core/HAL/WalletConnect report: `WALLET-CORE-HAL-WALLETCONNECT-2026-12-13.md`
+- Full tests: `npm test`

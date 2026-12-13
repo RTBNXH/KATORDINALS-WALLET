@@ -3,7 +3,7 @@
   "name": "katordinals-wallet",
   "private": true,
   "scripts": {
-    "test": "node tests/run.mjs && node tests/adversarial.mjs && node tools/node-broadcast-simulation.mjs"
+    "test": "node tests/run.mjs && node tests/adversarial.mjs && node tests/core-hal-walletconnect.mjs && node tools/node-broadcast-simulation.mjs"
   },
   "type": "module",
   "version": "0.1.0"
