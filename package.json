@@ -3,7 +3,7 @@
   "name": "katordinals-wallet",
   "private": true,
   "scripts": {
-    "test": "node tests/run.mjs && node tests/adversarial.mjs && node tests/core-hal-walletconnect.mjs && node tools/node-broadcast-simulation.mjs && node tests/portal-integration.mjs && node tests/webhid-bridge.mjs && node tests/handshake.mjs && node tests/psbt-barrier.mjs && node tests/psbt-webhid-stress.mjs && node tests/walletconnect-transport.mjs && node tests/keystore-unlock.mjs && node tests/final-audit.mjs && node tests/rc-super-stress.mjs"
+    "test": "node tests/run.mjs && node tests/adversarial.mjs && node tests/core-hal-walletconnect.mjs && node tools/node-broadcast-simulation.mjs && node tests/portal-integration.mjs && node tests/webhid-bridge.mjs && node tests/handshake.mjs && node tests/psbt-barrier.mjs && node tests/psbt-webhid-stress.mjs && node tests/walletconnect-transport.mjs && node tests/keystore-unlock.mjs && node tests/final-audit.mjs && node tests/rc-super-stress.mjs && node tests/faucet.mjs"
   },
   "type": "module",
   "version": "0.1.0"

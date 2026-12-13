@@ -23,3 +23,5 @@ Cross-repo harness in kat-five-guardians `tools/rc-super-stress.mjs`
 serialized-origin shape, recursive IPC/provider forbidden-key scan.
 Sign-off: kat-five-guardians `RC-SIGNOFF-2026-12-13.md` — GO pre-audit
 freeze, NO-GO mainnet/store until BLOCKED live gates clear.
+
+Faucet signing boundary (simulated): `hal/src/faucet-signer.js`, tests `tests/faucet.mjs`; see kat-five-guardians `FAUCET-2026-12-13.md`.
