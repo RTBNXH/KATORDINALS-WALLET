@@ -4,6 +4,15 @@
 <body>
   <h1>KATORDINALS WALLET</h1>
   <p id="status">Locked. Pre-audit scaffold — mainnet gated.</p>
+  <section id="permission" hidden aria-label="Site permission request">
+    <h2>Site permission request</h2>
+    <p>Origin</p><p id="perm-origin" class="mono"></p>
+    <p>Requested chains</p><p id="perm-chains" class="mono"></p>
+    <p>PSBT parameters</p><p id="perm-psbt" class="mono"></p>
+    <p id="perm-warning"></p>
+    <button id="perm-approve" type="button">Approve site</button>
+    <button id="perm-reject" type="button">Reject</button>
+  </section>
   <section id="prompt" hidden>
     <h2>Signature request</h2>
     <p id="summary"></p>

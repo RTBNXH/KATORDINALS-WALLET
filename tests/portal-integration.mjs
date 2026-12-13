@@ -15,6 +15,7 @@ if (!existsSync(portalPath)) {
 const idx = readFileSync(portalPath, 'utf8');
 assert.ok(idx.includes('BEGIN GENERATED KATORDINALS WALLET'), 'portal wallet wiring present');
 assert.ok(idx.includes('RELAY_NOT_CONFIGURED') && idx.includes('MAINNET_REJECTED'));
+assert.ok(idx.includes('__katordinalsConnect') && idx.includes('NEXUS_TREASURY_SYNC_BREAK'), 'handshake client + sync break');
 assert.ok(!idx.includes('innerHTML'), 'portal has no innerHTML sink');
 const script = idx.match(/BEGIN GENERATED KATORDINALS WALLET JS[\s\S]*?<script>([\s\S]*?)<\/script>/)[1];
 const tick = async () => { await new Promise((r) => setImmediate(r)); await new Promise((r) => setImmediate(r)); };
@@ -65,7 +66,7 @@ let n = 0; const ok = (name) => { n++; console.log('ok', name); };
   assert.ok(els['kw-status'].textContent.includes('Connected (request-only)'));
   btns[1].click(); await tick();
   const sign = calls.find((c) => c[0] === 'kat_signMessage');
-  assert.ok(sign && sign[1].chainId === 'kat:regtest' && sign[1].amount === '0');
+  assert.ok(sign && sign[1].chainId === 'kat-regtest' && sign[1].amount === '0', 'canonical vault chain id');
   assert.ok(sign[1].nonce.length >= 16 && sign[1].expiresAt > Date.now());
   assert.ok(!('confirmed' in sign[1]) && !('userApproved' in sign[1]),
     'portal cannot confirm; extension UI only');

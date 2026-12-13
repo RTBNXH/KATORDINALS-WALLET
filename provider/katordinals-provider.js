@@ -1,25 +1,58 @@
-// KATORDINALS portal provider (unprivileged). Stub for portal index.html integration:
-// the portal may ONLY request; it never stores/processes keys and cannot confirm.
-// Signing confirmation happens exclusively in extension UI. Fail closed:
-// unknown methods, key-material params, oversized payloads, pending floods rejected locally.
+// KATORDINALS portal provider (unprivileged). The provider object is NOT
+// exposed until the authorization handshake completes: exact-origin
+// allowlist + HMAC challenge-response by the isolated content bridge +
+// explicit user consent in the extension permission modal. Before that,
+// only a frozen fallback state exists. The portal may ONLY request; it
+// never stores/processes keys and cannot confirm. postMessage is not
+// encrypted — background revalidates origin+session on every request,
+// so forging an expose message grants no signing capability.
 (() => {
   if (window.katordinals) return;
   const METHODS = new Set(['kat_getAccounts', 'kat_signMessage', 'kat_signTransaction', 'kat_lockStatus']);
+  const CHAINS = Object.freeze(['kat:regtest', 'kat:testnet']);
   const MAX_PENDING = 8;
   const pending = new Map();
+  let exposed = false;
+  // Immutable fallback: locked/uninstalled/revoked, no error traces.
+  window.__katordinalsState = Object.freeze({ state: 'UNAUTHORIZED', authorized: false });
+  const rid = () => [...crypto.getRandomValues(new Uint8Array(16))]
+    .map((b) => b.toString(16).padStart(2, '0')).join('');
   window.addEventListener('message', (event) => {
     if (event.source !== window || event.origin !== window.location.origin) return;
     const d = event.data;
-    if (!d || d.__katordinalsResponse !== true || typeof d.id !== 'string') return;
+    if (!d) return;
+    if (d.__katordinalsExpose === true && !exposed
+      && typeof d.sessionId === 'string' && d.origin === window.location.origin
+      && Array.isArray(d.chains) && d.chains.every((c) => CHAINS.includes(c))) {
+      exposed = true;
+      window.__katordinalsState = Object.freeze({ state: 'AUTHORIZED', authorized: true,
+        origin: d.origin, chains: Object.freeze([...d.chains]) });
+      Object.defineProperty(window, 'katordinals', {
+        value: Object.freeze({
+          isKatordinalsWallet: true,
+          chains: window.__katordinalsState.chains,
+          request,
+          getAccounts: () => request('kat_getAccounts'),
+          lockStatus: () => request('kat_lockStatus'),
+          signMessage: (params) => request('kat_signMessage', params),
+          signTransaction: (params) => request('kat_signTransaction', params),
+        }),
+        writable: false, configurable: false,
+      });
+      return;
+    }
+    if (d.__katordinalsResponse !== true || typeof d.id !== 'string') return;
     const entry = pending.get(d.id);
     if (!entry) return; // unsolicited/forged response id ignored
     pending.delete(d.id);
     clearTimeout(entry.timer);
     if (d.response && d.response.ok === true) entry.resolve(d.response.result);
-    else entry.reject(new Error((d.response && typeof d.response.error === 'string' && d.response.error) || 'WALLET_REJECTED'));
+    else entry.reject(new Error((d.response && typeof d.response.error === 'string'
+      && /^[A-Z][A-Z0-9_]{2,60}$/.test(d.response.error) && d.response.error) || 'UNAUTHORIZED'));
   });
   function request(method, params) {
     return new Promise((resolve, reject) => {
+      if (!exposed) return reject(new Error('UNAUTHORIZED'));
       if (!METHODS.has(method)) return reject(new Error('WALLET_UNKNOWN_METHOD'));
       if (params !== undefined) {
         if (!params || typeof params !== 'object' || Array.isArray(params)) return reject(new Error('WALLET_BAD_PARAMS'));
@@ -33,23 +66,23 @@
         if (bytes > 16384) return reject(new Error('WALLET_OVERSIZED'));
       }
       if (pending.size >= MAX_PENDING) return reject(new Error('WALLET_TOO_MANY_PENDING'));
-      const id = [...crypto.getRandomValues(new Uint8Array(16))]
-        .map((b) => b.toString(16).padStart(2, '0')).join('');
-      const timer = setTimeout(() => { if (pending.delete(id)) reject(new Error('WALLET_TIMEOUT')); }, 120000);
+      const id = rid();
+      const timer = setTimeout(() => { if (pending.delete(id)) reject(new Error('UNAUTHORIZED')); }, 120000);
       pending.set(id, { resolve, reject, timer });
       window.postMessage({ __katordinals: true, id, method, params }, window.location.origin);
     });
   }
-  Object.defineProperty(window, 'katordinals', {
-    value: Object.freeze({
-      isKatordinalsWallet: true,
-      request,
-      getAccounts: () => request('kat_getAccounts'),
-      lockStatus: () => request('kat_lockStatus'),
-      // params must include unblinded summary/recipient/amount/nonce/expiresAt (see PROVIDER-API.md)
-      signMessage: (params) => request('kat_signMessage', params),
-      signTransaction: (params) => request('kat_signTransaction', params),
-    }),
-    writable: false, configurable: false,
+  // Handshake entry: portal passes its verified origin + requested chains;
+  // extension validates sender origin, runs challenge-response with the
+  // isolated bridge, and opens the permission modal. Resolves AUTHORIZED
+  // only after user consent; otherwise rejects UNAUTHORIZED / LOCKED.
+  window.__katordinalsConnect = (chains) => new Promise((resolve, reject) => {
+    const wanted = Array.isArray(chains) ? chains : ['kat:regtest'];
+    if (wanted.some((c) => !CHAINS.includes(c))) return reject(new Error('UNAUTHORIZED'));
+    const id = rid();
+    const timer = setTimeout(() => { if (pending.delete(id)) reject(new Error('UNAUTHORIZED')); }, 120000);
+    pending.set(id, { resolve, reject, timer });
+    window.postMessage({ __katordinalsConnect: true, id,
+      claimedOrigin: window.location.origin, chains: wanted }, window.location.origin);
   });
 })();
