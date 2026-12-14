@@ -31,3 +31,5 @@ Total-coverage readiness audit (2026-12-13): GO final sovereign threat
 simulation (local/regtest/model), NO-GO live/mainnet/store — BLOCKED gates
 explicit. See [READINESS-AUDIT-2026-12-13.md](READINESS-AUDIT-2026-12-13.md);
 cross-repo copy in `RTBNXH/KAT-Five-Guardians`.
+
+- [KAT Full Audit 2026-12-14](KAT-FULL-AUDIT-2026-12-14.md) — whole-project audit: GO pre-audit freeze, NO-GO mainnet/live.
