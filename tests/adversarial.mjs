@@ -39,12 +39,15 @@ function providerSandbox() {
   vm.createContext(sandbox);
   vm.runInContext(readFileSync(join(root, 'provider/katordinals-provider.js'), 'utf8'), sandbox);
   const emit = (data, origin = GOOD, source = win) => listeners.forEach((fn) => fn({ data, origin, source }));
-  // Provider must NOT exist before handshake+consent expose event.
-  assert.equal(win.katordinals, undefined, 'no provider pre-handshake');
+  // Provider proxy exists pre-consent (UniSat-shaped) but grants
+  // nothing: state UNAUTHORIZED, background revalidates every request.
+  assert.ok(win.katordinals && win.cat === win.katordinals
+    && Object.isFrozen(win.cat), 'frozen provider proxy pre-consent');
   assert.deepEqual({ ...win.__katordinalsState }, { state: 'UNAUTHORIZED', authorized: false });
   emit({ __katordinalsExpose: true, sessionId: 'test-session-0001',
     origin: GOOD, chains: ['kat:regtest'] });
-  assert.ok(win.katordinals, 'provider exposed after authorized handshake');
+  assert.equal(win.__katordinalsState.authorized, true,
+    'authorized only after handshake+consent expose event');
   return { win, posted, timers, emit, api: win.katordinals };
 }
 const rejects = async (p) => { try { await p; return false; } catch { return true; } };

@@ -2,44 +2,184 @@
 <html lang="en"><head><meta charset="utf-8"><title>KATORDINALS WALLET</title>
 <link rel="stylesheet" href="popup.css"></head>
 <body>
-  <h1>KATORDINALS WALLET</h1>
-  <p id="status" aria-live="polite">Loading…</p>
-  <p class="hint">New here? Step 1: set a passphrase. Step 2: tap
-  "Create new test wallet". Step 3: write down the recovery code.
-  That is the whole setup — no terminal, no install scripts.</p>
-  <p class="warn">PRE-AUDIT · TESTNET/REGTEST ONLY · NO REAL FUNDS.
-  Never fund this wallet. Never reuse its recovery code anywhere else.</p>
+<main class="app">
+  <header class="topbar">
+    <div class="brand"><img src="icons/icon-48.png" alt=""><div><h1>KATORDINALS</h1><p>Wallet · pre-audit testnet/regtest</p></div></div>
+    <span class="badge">NO REAL FUNDS</span>
+  </header>
+  <p id="status" class="status" aria-live="polite">Loading…</p>
 
-  <section id="onboard" hidden aria-label="Create or restore test wallet">
-    <h2 id="onboard-title">Create test wallet</h2>
-    <label>Passphrase (12+ characters)
-      <input id="pass" type="password" autocomplete="new-password"></label>
-    <label id="pass2-row">Confirm passphrase
-      <input id="pass2" type="password" autocomplete="new-password"></label>
-    <label id="restore-row" hidden>Recovery code (64 hex characters)
-      <input id="recovery" type="text" autocomplete="off" spellcheck="false"></label>
-    <div>
-      <button id="create" type="button">Create new test wallet</button>
-      <button id="restore" type="button">Restore from recovery code</button>
-      <button id="unlock" type="button" hidden>Unlock</button>
+  <section id="screen-welcome" class="screen" hidden>
+    <div class="hero card">
+      <img class="hero-icon" src="icons/icon-128.png" alt="KAT emblem">
+      <h2>Your KAT wallet</h2>
+      <p>Non-custodial Taproot wallet for KAT testnet and regtest. Your phrase stays on this device.</p>
     </div>
-    <p id="recovery-out" class="mono" hidden></p>
+    <button id="welcome-create" class="primary big">Create New Wallet</button>
+    <button id="welcome-import" class="secondary big">I Already Have a Wallet</button>
+    <button class="ghost" disabled>Connect Hardware Wallet — unavailable until audit</button>
+    <p class="warn">PRE-AUDIT · TESTNET/REGTEST ONLY · NO REAL FUNDS. Mainnet is address-display only.</p>
   </section>
 
-  <section id="permission" hidden aria-label="Site permission request">
-    <h2>Site permission request</h2>
-    <p>Origin</p><p id="perm-origin" class="mono"></p>
-    <p>Requested chains</p><p id="perm-chains" class="mono"></p>
-    <p id="perm-warning"></p>
-    <button id="perm-approve" type="button">Approve site</button>
-    <button id="perm-reject" type="button">Reject</button>
+  <section id="screen-unlock" class="screen" hidden>
+    <div class="card"><h2>Welcome back</h2><p>Unlock your existing wallet. Updating the extension does not erase it.</p>
+      <label>Password<input id="unlock-pass" type="password" autocomplete="current-password"></label>
+      <button id="unlock" class="primary">Unlock</button>
+      <button id="unlock-import" class="secondary">Import a different wallet</button>
+      <p class="hint">Forgot the password? Support cannot recover it. Import again with your recovery phrase.</p>
+    </div>
   </section>
-  <section id="prompt" hidden>
-    <h2>PSBT signature request</h2>
-    <p id="summary"></p>
-    <button id="approve" type="button">Approve</button>
-    <button id="reject" type="button">Reject</button>
+
+  <section id="screen-create" class="screen" hidden>
+    <div class="steps" id="create-step-label">Create · Step 1 of 5</div>
+    <div id="create-step-1" class="card">
+      <h2>Local vault password</h2>
+      <label>Password<input id="create-pass" type="password" autocomplete="new-password"></label>
+      <div class="strength"><span id="strength-bar"></span></div><p id="strength-text" class="hint">Use 12+ characters.</p>
+      <label>Confirm password<input id="create-pass2" type="password" autocomplete="new-password"></label>
+      <label class="check"><input id="create-local-ack" type="checkbox"> I understand passwords are stored locally and cannot be recovered by support.</label>
+      <button id="create-next-1" class="primary">Continue</button>
+    </div>
+    <div id="create-step-2" class="card" hidden>
+      <h2>Secret recovery phrase</h2>
+      <p class="warn">Write these 12 words on paper in order. No screenshots, photos, or cloud storage. Anyone with them controls the wallet.</p>
+      <div id="phrase-grid" class="phrase blurred"></div>
+      <div class="row"><button id="phrase-reveal" class="secondary">Reveal</button><button id="phrase-copy" class="secondary">Copy phrase</button></div>
+      <button id="create-next-2" class="primary">I saved it — verify</button>
+    </div>
+    <div id="create-step-3" class="card" hidden>
+      <h2>Verify your backup</h2><p id="verify-prompt"></p>
+      <div id="verify-inputs"></div>
+      <button id="create-next-3" class="primary">Verify words</button>
+    </div>
+    <div id="create-step-4" class="card" hidden>
+      <h2>Address &amp; network</h2>
+      <p>Taproot is the real supported KAT format. Choose the network this wallet opens on; the same phrase derives all three.</p>
+      <div id="address-options"></div>
+      <div class="option disabled"><b>Native SegWit / Nested SegWit / Legacy</b><span>Unavailable for KAT until derivation and signing are audited. No preview is faked.</span></div>
+      <button id="create-next-4" class="primary">Continue</button>
+    </div>
+    <div id="create-step-5" class="card" hidden>
+      <h2>Safety checklist</h2>
+      <label class="check"><input class="safety" type="checkbox"> I saved the phrase offline and understand it cannot be recovered by support.</label>
+      <label class="check"><input class="safety" type="checkbox"> Inscription/Rune UTXOs are protected assets; ordinary sends must never spend them as plain KAT.</label>
+      <label class="check"><input class="safety" type="checkbox"> This is pre-audit testnet/regtest software and I will not fund it with real money.</label>
+      <label class="check" id="create-replace-row" hidden><input id="create-replace" type="checkbox"> Replace the existing wallet on this device. I saved its recovery material.</label>
+      <button id="create-finish" class="primary">Create wallet</button>
+    </div>
+    <button class="ghost back-home">Back</button>
   </section>
-  <button id="lock" type="button">Lock</button>
-  <script src="popup.js"></script>
+
+  <section id="screen-import" class="screen" hidden>
+    <div class="card">
+      <h2>I already have a wallet</h2>
+      <div class="segmented">
+        <button id="import-tab-phrase" class="on">Recovery phrase</button>
+        <button id="import-tab-key">Private key</button>
+        <button id="import-tab-legacy">Legacy code</button>
+      </div>
+      <div id="import-phrase-pane">
+        <label>Secret recovery phrase (12 or 24 words)<textarea id="import-phrase" rows="4" autocomplete="off" spellcheck="false" placeholder="word1 word2 …"></textarea></label>
+        <details><summary>Advanced derivation settings</summary>
+          <label>Preset<select id="import-preset"><option value="kat">KAT standard</option><option value="custom">Custom HdPath</option></select></label>
+          <label>Derivation path<input id="import-path" class="mono" value="m/86'/3001'/0'/0/0" spellcheck="false"></label>
+          <label>Optional BIP39 passphrase<input id="import-bip39-pass" type="password" autocomplete="off"></label>
+          <label>Network<select id="import-network"><option value="katTest">KAT Testnet (tkat1…)</option><option value="katRegtest">KAT Regtest (bcrt1…)</option><option value="katMain">KAT Mainnet address only (kat1…)</option></select></label>
+        </details>
+        <button id="import-discover" class="secondary">Preview accounts</button>
+        <div id="discovery"></div>
+        <button id="import-scan-more" class="ghost" hidden>Scan more addresses</button>
+      </div>
+      <div id="import-key-pane" hidden><p class="warn">Single private-key import is unavailable until KAT key import and signing are audited. Use a recovery phrase.</p></div>
+      <div id="import-legacy-pane" hidden>
+        <p>Old KATORDINALS test wallets used a 64-hex recovery code. That path is preserved so existing users are not stranded.</p>
+        <label>Legacy recovery code<input id="legacy-code" class="mono" autocomplete="off" spellcheck="false"></label>
+      </div>
+      <label>New local password<input id="import-pass" type="password" autocomplete="new-password"></label>
+      <label>Confirm password<input id="import-pass2" type="password" autocomplete="new-password"></label>
+      <label class="check"><input id="import-local-ack" type="checkbox"> I understand passwords are stored locally and cannot be recovered by support.</label>
+      <label class="check" id="import-replace-row" hidden><input id="import-replace" type="checkbox"> Replace the existing wallet on this device. I saved its recovery material.</label>
+      <button id="import-finish" class="primary">Import wallet</button>
+    </div>
+    <button class="ghost back-home">Back</button>
+  </section>
+
+  <section id="screen-dashboard" class="screen" hidden>
+    <div class="dash-head">
+      <button id="account-pill" class="pill">Wallet 1 / Account 1</button>
+      <select id="network-pill" aria-label="Network">
+        <option value="katTest">Testnet</option><option value="katRegtest">Regtest</option><option value="katMain">Mainnet address</option>
+      </select>
+    </div>
+    <div class="card hero-balance">
+      <p class="label">Total balance</p><div class="balance">UNKNOWN</div>
+      <p class="hint">No gateway/bridge balance is connected in the extension, so no amount is invented.</p>
+      <button id="dash-address" class="address mono"></button>
+      <div class="row"><button id="copy-address" class="secondary">Copy</button><button class="secondary" disabled>QR unavailable</button></div>
+      <div class="quick">
+        <button id="quick-receive" class="primary">Receive</button>
+        <button class="secondary" disabled title="Send needs a connected KAT gateway and audited signing">Send</button>
+        <button class="secondary" disabled title="UTXO management needs a connected indexer">UTXO Manage</button>
+      </div>
+      <p id="receive-full" class="mono addr-full" hidden></p>
+    </div>
+    <div class="segmented">
+      <button class="asset-tab on" data-tab="tokens">Tokens</button>
+      <button class="asset-tab" data-tab="collectibles">Collectibles</button>
+      <button class="asset-tab" data-tab="activity">Activity</button>
+    </div>
+    <div id="asset-panel" class="card empty">KAT balance UNKNOWN until a read-only gateway is connected.</div>
+  </section>
+
+  <section id="screen-settings" class="screen" hidden>
+    <div class="card">
+      <h2>Settings</h2>
+      <label>Network<select id="settings-network"><option value="katTest">KAT Testnet (tkat1…)</option><option value="katRegtest">KAT Regtest (bcrt1…)</option><option value="katMain">KAT Mainnet address only (kat1…)</option></select></label>
+      <label>Account<select id="settings-account"><option value="0">Account 1</option><option value="1">Account 2</option><option value="2">Account 3</option></select></label>
+      <button id="settings-apply" class="primary">Apply network/account</button>
+      <h3>Address type</h3>
+      <div class="option selected"><b>Taproot (P2TR)</b><span id="settings-address" class="mono"></span></div>
+      <div class="option disabled"><b>Native SegWit / Nested / Legacy</b><span>Unavailable for KAT until audited.</span></div>
+      <h3>Recovery</h3>
+      <label>Password to view phrase<input id="view-pass" type="password" autocomplete="current-password"></label>
+      <button id="view-phrase" class="secondary">View secret recovery phrase</button>
+      <div id="view-phrase-out" class="phrase" hidden></div>
+      <button class="secondary" disabled>Export private key — unavailable until audit</button>
+      <button id="lock" class="danger">Lock wallet</button>
+    </div>
+  </section>
+
+  <section id="permission" class="card modal" hidden>
+    <h2>Connect site</h2>
+    <p class="label">Requesting site</p>
+    <p><span id="perm-host" class="mono"></span> <span class="badge ok">ALLOWLISTED</span></p>
+    <p id="perm-origin" class="mono hint"></p>
+    <p class="label">Requested chains</p><p id="perm-chains" class="mono"></p>
+    <ul class="perms">
+      <li class="yes">View your active wallet address and balance (balance is UNKNOWN — no gateway connected)</li>
+      <li class="yes">Request approval for transactions and signatures</li>
+      <li class="no">Cannot move funds without your explicit confirmation in this popup</li>
+      <li class="no">Cannot see your recovery phrase, password, or private keys</li>
+    </ul>
+    <p id="perm-warning" class="warn"></p>
+    <div class="row"><button id="perm-reject" class="secondary">Reject</button><button id="perm-approve" class="primary">Connect</button></div>
+  </section>
+  <section id="prompt" class="card modal" hidden>
+    <h2>Review transaction</h2>
+    <p class="label">Requesting site</p><p id="sign-origin" class="mono"></p>
+    <div id="sign-breakdown"></div>
+    <p id="sign-warning" class="warn" hidden></p>
+    <details><summary>Exact packet summary</summary><p id="summary" class="mono"></p></details>
+    <p class="hint">Pre-audit testnet/regtest only. Signature bytes are simulated until external audit — nothing is broadcast.</p>
+    <div class="row"><button id="reject" class="secondary">Reject</button><button id="approve" class="primary">Sign &amp; Confirm</button></div>
+  </section>
+
+  <nav id="bottom-nav" hidden>
+    <button data-nav="dashboard" class="on">Wallet</button>
+    <button disabled title="Mint/Inscribe needs a connected indexer">Mint</button>
+    <button disabled title="Explore needs a connected gateway">Explore</button>
+    <button data-nav="settings">Settings</button>
+  </nav>
+</main>
+<script type="module" src="popup.js"></script>
 </body></html>

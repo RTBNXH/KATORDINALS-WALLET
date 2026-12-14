@@ -12,6 +12,7 @@ import {
   createChromeStorageLocalAdapter, encryptVaultMaterial, zeroize,
 } from '../core/src/vault-storage.js';
 import { bytesToHex, hexToBytes } from '../core/src/bytes.js';
+import { validateMnemonic, normalizeMnemonic, katAddressesForMnemonic, parseKatPath } from './src/kat-core.js';
 
 const vault = new Vault();
 const hex = (buf) => bytesToHex(new Uint8Array(buf));
@@ -27,6 +28,10 @@ const handshake = new HandshakeAuthority({
 });
 const adapter = createChromeStorageLocalAdapter(chrome);
 let keystore = null;
+let walletInfo = null;
+const PREFS_KEY='katordinals.prefs.v1';
+async function loadPrefs(){try{const o=await chrome.storage.local.get(PREFS_KEY);const v=o?.[PREFS_KEY];return {network:['katMain','katTest','katRegtest'].includes(v?.network)?v.network:'katTest',account:Number.isInteger(v?.account)&&v.account>=0&&v.account<1000?v.account:0};}catch{return {network:'katTest',account:0};}}
+async function savePrefs(prefs){await chrome.storage.local.set({[PREFS_KEY]:prefs});}
 function getKeystore() {
   if (!keystore) {
     keystore = new KeystoreUnlock({
@@ -42,23 +47,59 @@ function armAutoLock() {
   clearTimeout(lockTimer);
   lockTimer = setTimeout(() => lockAll(), AUTO_LOCK_MS);
 }
+const NETWORK_NAMES = { katRegtest: 'regtest', katTest: 'testnet', katMain: 'mainnet-address-only' };
+// Provider events fan out to connected tabs only. Payloads carry public
+// addresses/network names, never keys or session ids.
+function notifyTabs(event, payload, extra = {}) {
+  for (const t of handshake.sessionTabs()) {
+    try {
+      const r = chrome.tabs?.sendMessage(t.tabId,
+        { type: 'KAT_PROVIDER_EVENT', event, payload, origin: t.origin, ...extra });
+      if (r && typeof r.catch === 'function') r.catch(() => {});
+    } catch { /* tab gone; session expiry cleans up */ }
+  }
+}
 function lockAll() {
+  notifyTabs('accountsChanged', [], { locked: true }); // before sessions die
+  walletInfo = null;
   try { keystore?.lock(); } catch { /* fail closed below */ }
   vault.lock(); handshake.lockAll();
   return { ok: true };
 }
-// Signer derived from unlocked material: HMAC over the PSBT canonical,
-// labelled simulated. Real KAT signing is audit-gated; no mainnet.
+// Content scripts may read chrome.storage.session (bridge session
+// resume); the session id stays in the isolated world, never the page.
+try { chrome.storage.session?.setAccessLevel?.({ accessLevel: 'TRUSTED_AND_UNTRUSTED_CONTEXTS' }); } catch { /* resume degrades to manual connect */ }
+// Signer identity is the real derived KAT Taproot address for BIP39
+// vaults. PSBT signature bytes remain simulated/audit-gated in this
+// pre-audit test build; kat_signPsbt is still the only signing path.
+async function describeMaterial(material) {
+  const prefs = await loadPrefs();
+  try {
+    const parsed = JSON.parse(new TextDecoder().decode(material));
+    if (parsed && parsed.v === 2 && parsed.kind === 'bip39' && typeof parsed.mnemonic === 'string') {
+      const account = prefs.account;
+      const network = prefs.network;
+      const addresses = await katAddressesForMnemonic(parsed.mnemonic, {
+        passphrase: parsed.bip39Passphrase || '', account, path: parsed.path ? parsed.path.replace(/m\/86'\/3001'\/\d+'/, `m/86'/3001'/${account}'`) : null });
+      return { kind:'bip39', network, account, path: addresses[network].path,
+        addresses: Object.fromEntries(Object.entries(addresses).map(([k,v])=>[k,v.address])),
+        balance:'UNKNOWN' };
+    }
+  } catch { /* legacy raw material below */ }
+  if (material.length === 32) {
+    const digest = await crypto.subtle.digest('SHA-256', material);
+    return { kind:'legacy-recovery-code', network:'katTest', account:0,
+      path:'legacy', addresses:{ katTest:'kat1test' + hex(digest).slice(0,32) }, balance:'UNKNOWN' };
+  }
+  return null;
+}
 async function activateSigner() {
   const ks = getKeystore();
-  // withUnlockedMaterial returns a frozen { ok, result } wrapper (or a
-  // LOCKED/UNAUTHORIZED state) — unwrap, never treat it as the result.
-  const idOut = await ks.withUnlockedMaterial(async (material) => {
-    const digest = await crypto.subtle.digest('SHA-256', material);
-    return 'kat1test' + hex(digest).slice(0, 32);
-  });
-  const publicId = idOut && idOut.ok === true ? idOut.result : null;
-  if (!publicId || typeof publicId !== 'string') return false;
+  const infoOut = await ks.withUnlockedMaterial(async (material) => describeMaterial(material));
+  const info = infoOut && infoOut.ok === true ? infoOut.result : null;
+  if (!info) return false;
+  walletInfo = info;
+  const publicId = info.addresses[info.network];
   const signer = {
     publicId,
     sign: async (canonical) => {
@@ -78,30 +119,47 @@ async function activateSigner() {
   armAutoLock();
   return true;
 }
-async function createOrRestore({ passphrase, recoveryCodeHex }) {
-  // Account switch: replacing the vault material revokes every existing
-  // dApp session + pending sign first, so a session authorized for the
-  // old account can never read/sign with the new signer.
+async function saveMaterialAndUnlock({ passphrase, material, replaceExisting }) {
+  const existing = await adapter.loadBlob().catch(() => null);
+  if (existing && replaceExisting !== true) { zeroize(material); return { ok:false, error:'WALLET_EXISTS' }; }
   lockAll();
-  let material;
-  if (recoveryCodeHex) {
-    try { material = hexToBytes(String(recoveryCodeHex).replace(/[\s-]/g, '')); }
-    catch { return { ok: false, error: 'BAD_RECOVERY_CODE' }; }
-    if (material.length !== 32) { zeroize(material); return { ok: false, error: 'BAD_RECOVERY_CODE' }; }
-  } else {
-    material = crypto.getRandomValues(new Uint8Array(32));
-  }
   const enc = await encryptVaultMaterial(passphrase, material);
-  if (!enc.ok) { zeroize(material); return { ok: false, error: enc.error }; }
-  await adapter.saveBlob(enc.blob);
-  const code = bytesToHex(material);
   zeroize(material);
-  const unlocked = await getKeystore().unlock({ passphrase, operatorConfirmed: true });
-  if (!unlocked || unlocked.state !== 'UNLOCKED') return { ok: false, error: 'UNLOCK_FAILED' };
-  if (!(await activateSigner())) { lockAll(); return { ok: false, error: 'UNLOCK_FAILED' }; }
-  // Recovery code returned once, extension UI only. TEST material:
-  // never fund it, never reuse elsewhere.
-  return { ok: true, result: { recoveryCode: code, testOnly: true } };
+  if (!enc.ok) return { ok:false, error:enc.error };
+  await adapter.saveBlob(enc.blob);
+  const unlocked = await getKeystore().unlock({ passphrase, operatorConfirmed:true });
+  if (!unlocked || unlocked.state !== 'UNLOCKED') return { ok:false, error:'UNLOCK_FAILED' };
+  if (!(await activateSigner())) { lockAll(); return { ok:false, error:'UNLOCK_FAILED' }; }
+  return { ok:true, result:{ wallet:walletInfo, testOnly:true } };
+}
+async function createOrImportBip39({ passphrase, mnemonic, bip39Passphrase='', account=0, network='katTest', path=null, replaceExisting }) {
+  const phrase = normalizeMnemonic(mnemonic);
+  if (!(await validateMnemonic(phrase))) return { ok:false, error:'INVALID_MNEMONIC' };
+  let parsedPath;
+  try { parsedPath = parseKatPath(path || `m/86'/3001'/${account}'/0/0`); }
+  catch { return { ok:false, error:'BAD_DERIVATION_PATH' }; }
+  if (!['katMain','katTest','katRegtest'].includes(network)) return { ok:false, error:'BAD_NETWORK' };
+  const material = new TextEncoder().encode(JSON.stringify({
+    v:2, kind:'bip39', mnemonic:phrase, bip39Passphrase:String(bip39Passphrase||''),
+    account:parsedPath.account, network, path:parsedPath.path }));
+  await savePrefs({ network, account:parsedPath.account });
+  return saveMaterialAndUnlock({ passphrase, material, replaceExisting });
+}
+async function restoreLegacy({ passphrase, recoveryCodeHex, replaceExisting }) {
+  let material;
+  try { material = hexToBytes(String(recoveryCodeHex).replace(/[\s-]/g,'')); }
+  catch { return { ok:false, error:'BAD_RECOVERY_CODE' }; }
+  if (material.length !== 32) { zeroize(material); return { ok:false, error:'BAD_RECOVERY_CODE' }; }
+  const out = await saveMaterialAndUnlock({ passphrase, material, replaceExisting });
+  if (out.ok) out.result.legacy = true;
+  return out;
+}
+async function createLegacyForCompatibility({ passphrase, replaceExisting }) {
+  const material = crypto.getRandomValues(new Uint8Array(32));
+  const code = bytesToHex(material);
+  const out = await saveMaterialAndUnlock({ passphrase, material, replaceExisting });
+  if (out.ok) out.result.recoveryCode = code;
+  return out;
 }
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
@@ -116,12 +174,17 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       if (msg && msg.type === 'KAT_HANDSHAKE_BEGIN') {
         return sendResponse(handshake.beginHandshake({
           claimedOrigin: msg.claimedOrigin, senderOrigin,
-          chains: msg.chains, embedded, sessionKeyHex: msg.sessionKeyHex }));
+          chains: msg.chains, embedded, sessionKeyHex: msg.sessionKeyHex,
+          tabId: sender.tab?.id }));
       }
       if (msg && msg.type === 'KAT_HANDSHAKE_ANSWER') {
         return sendResponse(await handshake.answerChallenge({
           challengeId: msg.challengeId,
           proofHex: msg.proofHex, senderOrigin, psbt: msg.psbt }));
+      }
+      if (msg && msg.type === 'KAT_SESSION_RESUME') {
+        if (fromExtensionUi || embedded) return sendResponse(UNAUTHORIZED_STATE);
+        return sendResponse(handshake.touchSession(msg.sessionId, senderOrigin, sender.tab?.id));
       }
       if (msg && msg.type === 'KAT_CONSENT_POLL') {
         if (fromExtensionUi) return sendResponse(UNAUTHORIZED_STATE);
@@ -129,7 +192,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           consentId: msg.consentId, senderOrigin }));
       }
       const uiTypes = ['KAT_UI_STATE', 'KAT_UI_CREATE', 'KAT_UI_RESTORE',
-        'KAT_UI_UNLOCK', 'KAT_CONSENT_FROM_UI', 'KAT_CONFIRM_FROM_UI',
+        'KAT_UI_UNLOCK', 'KAT_UI_IMPORT', 'KAT_UI_SET_PREFS', 'KAT_UI_VIEW_PHRASE', 'KAT_CONSENT_FROM_UI', 'KAT_CONFIRM_FROM_UI',
         'KAT_CANCEL_FROM_UI', 'KAT_LOCK', 'KAT_SYNC_BREAK_STATUS'];
       if (msg && uiTypes.includes(msg.type)) {
         if (!fromExtensionUi) return sendResponse(UNAUTHORIZED_STATE);
@@ -139,13 +202,59 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             return sendResponse({ ok: true, result: {
               hasWallet: !!blob, unlocked: !vault.locked,
               pendingConsents: handshake.pendingConsentsForUi(),
-              pendingSigns: vault.pendingForUi(), testOnly: true } });
+              pendingSigns: vault.pendingForUi(), wallet: walletInfo, prefs: await loadPrefs(), testOnly: true } });
           }
           case 'KAT_UI_CREATE':
-            return sendResponse(await createOrRestore({ passphrase: msg.passphrase }));
+            return sendResponse(msg.mnemonic
+              ? await createOrImportBip39(msg)
+              : await createLegacyForCompatibility(msg));
+          case 'KAT_UI_IMPORT':
+            return sendResponse(await createOrImportBip39(msg));
           case 'KAT_UI_RESTORE':
-            return sendResponse(await createOrRestore({
-              passphrase: msg.passphrase, recoveryCodeHex: msg.recoveryCode }));
+            return sendResponse(await restoreLegacy({
+              passphrase: msg.passphrase, recoveryCodeHex: msg.recoveryCode,
+              replaceExisting: msg.replaceExisting }));
+          case 'KAT_UI_SET_PREFS': {
+            if (vault.locked || !walletInfo || walletInfo.kind !== 'bip39') return sendResponse({ ok:false, error:'VAULT_LOCKED' });
+            const prefs = { network: msg.network, account: msg.account };
+            if (!['katMain','katTest','katRegtest'].includes(prefs.network)
+              || !Number.isInteger(prefs.account) || prefs.account < 0 || prefs.account >= 1000) {
+              return sendResponse({ ok:false, error:'BAD_PREFS' });
+            }
+            const prevNetwork = walletInfo.network;
+            await savePrefs(prefs);
+            vault.lock(); // signer swap; sessions survive regtest<->testnet
+            if (!(await activateSigner())) { lockAll(); return sendResponse({ ok:false, error:'UNLOCK_FAILED' }); }
+            if (prefs.network === 'katMain') {
+              // Consent covered regtest/testnet only: mainnet address
+              // display revokes dApp sessions, accountsChanged [] fires.
+              notifyTabs('networkChanged', 'mainnet-address-only');
+              notifyTabs('accountsChanged', []);
+              handshake.lockAll(); handshake.unlock();
+            } else {
+              if (prefs.network !== prevNetwork) {
+                notifyTabs('networkChanged', NETWORK_NAMES[prefs.network]);
+              }
+              notifyTabs('accountsChanged', [walletInfo.addresses[walletInfo.network]]);
+            }
+            return sendResponse({ ok:true, result:{ wallet:walletInfo } });
+          }
+          case 'KAT_UI_VIEW_PHRASE': {
+            const unlocked = await getKeystore().unlock({
+              passphrase: msg.passphrase, operatorConfirmed:true });
+            if (!unlocked || unlocked.state !== 'UNLOCKED') return sendResponse({ ok:false, error:'UNLOCK_FAILED' });
+            const out = await getKeystore().withUnlockedMaterial(async (material) => {
+              try {
+                const parsed = JSON.parse(new TextDecoder().decode(material));
+                if (parsed?.kind === 'bip39') return { kind:'bip39', mnemonic:parsed.mnemonic };
+              } catch { /* legacy below */ }
+              if (material.length === 32) return { kind:'legacy-recovery-code', recoveryCode:bytesToHex(material) };
+              return null;
+            });
+            if (!out?.ok || !out.result) return sendResponse({ ok:false, error:'UNLOCK_FAILED' });
+            if (!(await activateSigner())) { lockAll(); return sendResponse({ ok:false, error:'UNLOCK_FAILED' }); }
+            return sendResponse({ ok:true, result:out.result });
+          }
           case 'KAT_UI_UNLOCK': {
             const unlocked = await getKeystore().unlock({
               passphrase: msg.passphrase, operatorConfirmed: true });
@@ -178,6 +287,21 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         chain: msg && msg.params && msg.params.packet && msg.params.packet.chainId
           ? String(msg.params.packet.chainId).replace('kat-', 'kat:') : undefined });
       if (!auth.authorized) return sendResponse(auth);
+      if (msg.method === 'kat_getNetwork') {
+        return sendResponse({ ok: true, result: {
+          network: NETWORK_NAMES[walletInfo?.network] ?? 'testnet' } });
+      }
+      if (msg.method === 'kat_getBalance') {
+        // No gateway/indexer is connected: UNKNOWN, never invented.
+        return sendResponse({ ok: true, result: {
+          confirmed: null, unconfirmed: null, total: null, unknown: true } });
+      }
+      if (msg.method === 'kat_disconnect') {
+        const out = handshake.revokeSession(msg.sessionId, senderOrigin);
+        return sendResponse(out.authorized === false && out.state === 'DISCONNECTED'
+          ? { ok: true, result: { disconnected: true, origin: out.origin } }
+          : { ok: false, error: 'UNAUTHORIZED' });
+      }
       const result = await vault.handlePageMessage(
         { id: msg.id, method: msg.method, params: msg.params },
         { origin: senderOrigin, topOrigin, frameId: sender.frameId, embedded });

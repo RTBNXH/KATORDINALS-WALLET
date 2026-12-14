@@ -97,6 +97,33 @@ export class HandshakeAuthority {
     for (const [id, s] of this.#sessions) if (s.origin === o) this.#sessions.delete(id);
     return UNAUTHORIZED_STATE;
   }
+  // disconnect(): revoke exactly this session (origin must match).
+  revokeSession(sessionId, senderOrigin) {
+    const s = this.#sessions.get(sessionId);
+    if (!s || normalizeOrigin(senderOrigin) !== s.origin) return UNAUTHORIZED_STATE;
+    this.#sessions.delete(sessionId);
+    return Object.freeze({ state: 'DISCONNECTED', authorized: false, origin: s.origin });
+  }
+  // Auto-reconnect after page reload: same session, new tab binding.
+  touchSession(sessionId, senderOrigin, tabId) {
+    const auth = this.authorizeRequest({ sessionId, senderOrigin });
+    if (!auth.authorized) return auth;
+    const s = this.#sessions.get(sessionId);
+    if (s && Number.isInteger(tabId)) s.tabId = tabId;
+    return auth;
+  }
+  // Live sessions for event fan-out (accountsChanged/networkChanged).
+  // Tab ids only; session ids never leave the background.
+  sessionTabs() {
+    const out = [];
+    for (const s of this.#sessions.values()) {
+      if (s.expiresAt > this.#now() && Number.isInteger(s.tabId)) {
+        out.push(Object.freeze({ tabId: s.tabId, origin: s.origin,
+          chains: Object.freeze([...s.chains]) }));
+      }
+    }
+    return out;
+  }
   #probe(reason) {
     // Bypass probe -> Nexus treasury sync break. Signal only; consensus
     // untouched, treasury view goes stasis until operator review.
@@ -115,7 +142,7 @@ export class HandshakeAuthority {
   // same message as the proof, so anyone could mint a key + valid proof:
   // the challenge-response authenticated nothing.
   beginHandshake({ claimedOrigin, senderOrigin, chains, embedded,
-    sessionKeyHex } = {}) {
+    sessionKeyHex, tabId } = {}) {
     try {
       if (this.#locked) return LOCKED_STATE;
       if (embedded === true) return this.#probe('EMBEDDED_FRAME');
@@ -135,6 +162,7 @@ export class HandshakeAuthority {
       const nonce = this.#randomHex(32);
       this.#challenges.set(challengeId, {
         origin: sender, chains: [...chains], nonce, sessionKeyHex,
+        tabId: Number.isInteger(tabId) ? tabId : null,
         expiresAt: this.#now() + HANDSHAKE_TTL_MS,
       });
       return Object.freeze({ state: 'CHALLENGE', challengeId, nonce,
@@ -171,6 +199,7 @@ export class HandshakeAuthority {
       const consentId = this.#randomHex(16);
       this.#pendingConsent.set(consentId, {
         origin: ch.origin, chains: ch.chains, prompt: built.prompt,
+        tabId: ch.tabId ?? null,
         expiresAt: this.#now() + HANDSHAKE_TTL_MS,
       });
       return Object.freeze({ state: 'PENDING_USER_CONSENT', consentId, prompt: built.prompt });
@@ -194,6 +223,7 @@ export class HandshakeAuthority {
       const sessionId = this.#randomHex(16);
       this.#sessions.set(sessionId, {
         origin: pending.origin, chains: pending.chains,
+        tabId: pending.tabId ?? null,
         expiresAt: this.#now() + SESSION_TTL_MS, revoked: false,
       });
       const result = Object.freeze({ state: 'AUTHORIZED', authorized: true, sessionId,

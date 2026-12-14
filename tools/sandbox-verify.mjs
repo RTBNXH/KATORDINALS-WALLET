@@ -37,7 +37,9 @@ export async function runSandboxVerification() {
 
   // --- chrome.* stub: one background listener, per-context senders ---
   const storage = new Map();
+  const sessionStorage = new Map();
   let bgListener = null;
+  const bridgeListeners = [];
   const deliver = (msg, sender, cb) => {
     if (!bgListener) return cb(undefined);
     bgListener(structuredClone(msg), sender, (r) => cb(structuredClone(r)));
@@ -46,12 +48,22 @@ export async function runSandboxVerification() {
     runtime: {
       id: EXT_ID, lastError: null,
       getURL: (p) => `chrome-extension://${EXT_ID}/${p}`,
-      onMessage: { addListener: (fn) => { bgListener = fn; } },
+      onMessage: { addListener: (fn) => {
+        if (sender.tab) bridgeListeners.push(fn); else bgListener = fn;
+      } },
       sendMessage: (msg, cb) => deliver(msg, sender, cb),
     },
+    tabs: { sendMessage: async (tabId, msg) => {
+      for (const fn of bridgeListeners) fn(structuredClone(msg), { id: EXT_ID }, () => {});
+    } },
     storage: { local: {
       get: async (k) => ({ [k]: storage.get(k) }),
       set: async (obj) => { for (const [k, v] of Object.entries(obj)) storage.set(k, v); },
+    }, session: {
+      get: async (k) => ({ [k]: sessionStorage.get(k) }),
+      set: async (obj) => { for (const [k, v] of Object.entries(obj)) sessionStorage.set(k, v); },
+      remove: async (k) => { sessionStorage.delete(k); },
+      setAccessLevel: async () => {},
     } },
   });
 
@@ -90,7 +102,7 @@ export async function runSandboxVerification() {
     window: windows.bridge, crypto, TextEncoder, Event, console,
     setTimeout, clearTimeout,
     chrome: chromeFor({ id: EXT_ID, frameId: 0, origin: ORIGIN,
-      url: ORIGIN + '/', tab: { url: ORIGIN + '/' } }),
+      url: ORIGIN + '/', tab: { id: 7, url: ORIGIN + '/' } }),
     document: {
       createElement: () => ({}),
       head: { appendChild: (s) => {
@@ -104,69 +116,99 @@ export async function runSandboxVerification() {
     },
   });
   vm.runInContext(readFileSync(join(pkg, 'content-bridge.js'), 'utf8'), bridgeCtx);
-  check('presence flag set, provider not exposed pre-consent',
-    windows.page.__katordinalsPresent === true && windows.page.cat === undefined);
+  check('provider exposed frozen pre-consent, grants nothing',
+    windows.page.__katordinalsPresent === true && !!windows.page.cat
+    && Object.isFrozen(windows.page.cat)
+    && windows.page.__katordinalsState.authorized === false);
+  check('getAccounts silent [] before consent',
+    Array.isArray(await windows.page.cat.getAccounts())
+    && (await windows.page.cat.getAccounts()).length === 0);
+  let preSignErr = null;
+  try { await windows.page.cat.signPsbt({ packet: {} }); }
+  catch (e) { preSignErr = e.message; }
+  check('signPsbt rejects UNAUTHORIZED before consent', preSignErr === 'UNAUTHORIZED');
   // Forged expose from a foreign origin grants nothing.
   post({ __katordinalsExpose: true, origin: 'https://evil.example',
     chains: ['kat:regtest'] }, 'https://evil.example');
-  check('forged foreign-origin expose ignored', windows.page.cat === undefined);
+  check('forged foreign-origin expose ignored',
+    windows.page.__katordinalsState.authorized === false
+    && (await windows.page.cat.getAccounts()).length === 0);
 
   // --- popup: DOM stub built from the packaged popup.html ids ---
   const html = readFileSync(join(pkg, 'popup.html'), 'utf8');
-  const els = {};
-  for (const m of html.matchAll(/id="([^"]+)"/g)) {
-    els[m[1]] = { id: m[1], hidden: false, value: '', textContent: '',
-      _click: [], addEventListener(t, fn) { if (t === 'click') this._click.push(fn); },
-      click() { for (const fn of this._click) fn(); } };
+  class El {
+    constructor(id='') { this.id=id; this.hidden=false; this.value=''; this.textContent='';
+      this.children=[]; this.style={}; this.dataset={}; this.checked=false;
+      this._classes=new Set(); this._click=[]; this._listeners={};
+      this.classList={add:(c)=>this._classes.add(c),remove:(c)=>this._classes.delete(c),
+        contains:(c)=>this._classes.has(c),toggle:(c,force)=>{const on=force===undefined?!this._classes.has(c):!!force;
+          if(on)this._classes.add(c);else this._classes.delete(c);return on;}}; }
+    set className(v){this._classes=new Set(String(v).split(/\s+/).filter(Boolean));}
+    get className(){return [...this._classes].join(' ');}
+    addEventListener(t,fn){(this._listeners[t]??=[]).push(fn);}
+    append(...kids){this.children.push(...kids);}
+    replaceChildren(...kids){this.children=kids;}
+    click(){ if(this.onclick)this.onclick(); for(const fn of this._click)fn(); for(const fn of this._listeners.click||[])fn(); }
   }
-  for (const m of html.matchAll(/id="([^"]+)"[^>]*\bhidden\b/g)) els[m[1]].hidden = true;
-  let popupTick = null;
-  const popupCtx = vm.createContext({
-    document: { getElementById: (id) => els[id] },
-    chrome: chromeFor({ id: EXT_ID }), console,
-    setInterval: (fn) => { popupTick = fn; return 1; },
-    clearInterval: () => {}, setTimeout, clearTimeout,
-  });
-  vm.runInContext(readFileSync(join(pkg, 'popup.js'), 'utf8'), popupCtx);
-  await until(() => els.status.textContent.includes('No wallet yet'), 'popup onboard state');
-  check('popup beginner state: create/restore visible, unlock hidden',
-    els.create.hidden === false && els.restore.hidden === false
-    && els.unlock.hidden === true && els.onboard.hidden === false);
+  const els={};
+  for(const m of html.matchAll(/id="([^"]+)"/g)) els[m[1]]=new El(m[1]);
+  for(const m of html.matchAll(/id="([^"]+)"[^>]*\bhidden\b/g)) els[m[1]].hidden=true;
+  const navEls=[new El(),new El()]; navEls[0].dataset.nav='dashboard'; navEls[1].dataset.nav='settings';
+  let popupTick=null;
+  globalThis.document={
+    getElementById:(id)=>els[id],
+    createElement:()=>new El(),
+    querySelectorAll:(sel)=>sel==='[data-nav]'?navEls:sel==='.verify-word'?[]:[],
+  };
+  globalThis.chrome=chromeFor({id:EXT_ID});
+  const realSetInterval=setInterval;
+  globalThis.setInterval=(fn)=>{popupTick=fn;return 1;};
+  await import(pathToFileURL(join(pkg,'popup.js')).href+'?sandbox='+Date.now());
+  globalThis.setInterval=realSetInterval;
+  await until(()=>els.status.textContent.includes('No wallet yet'),'popup welcome state');
+  check('popup welcome: create/import visible, dashboard hidden',
+    els['screen-welcome'].hidden===false && els['screen-dashboard'].hidden===true);
 
-  // One-click create (passphrase + confirm, single button).
-  els.pass.value = 'sandbox-passphrase-1';
-  els.pass2.value = 'sandbox-passphrase-1';
-  els.create.click();
-  if (process.env.SANDBOX_DEBUG) {
-    await sleep(4000);
-    console.log('DEBUG status:', els.status.textContent,
-      'recovery hidden:', els['recovery-out'].hidden,
-      'storage keys:', [...storage.keys()]);
-  }
-  await until(() => !els['recovery-out'].hidden
-    && els['recovery-out'].textContent.includes('RECOVERY CODE'), 'wallet created');
-  check('create shows recovery code once, passphrase fields cleared',
-    els.pass.value === '' && els.pass2.value === ''
-    && /[0-9a-f]{64}/.test(els['recovery-out'].textContent));
-  await until(() => els.status.textContent.startsWith('Unlocked'), 'unlocked after create');
+  // Import a known BIP39 phrase through the real popup flow.
+  els['welcome-import'].click();
+  els['import-phrase'].value='abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+  els['import-path'].value="m/86'/3001'/0'/0/0";
+  els['import-network'].value='katTest';
+  els['import-pass'].value='sandbox-passphrase-1';
+  els['import-pass2'].value='sandbox-passphrase-1';
+  els['import-local-ack'].checked=true;
+  els['import-finish'].click();
+  await until(()=>els.status.textContent.startsWith('Unlocked'),'unlocked after import');
+  check('import derives real tkat account and clears secrets',
+    els['receive-full'].textContent.startsWith('tkat1p')
+    && els['import-phrase'].value==='' && els['import-pass'].value==='');
 
-  // Connect: page triggers, consent decided in popup only.
-  const connectP = windows.page.__katordinalsConnect(['kat:regtest']);
+  // Connect: requestAccounts triggers, consent decided in popup only.
+  const connectP = windows.page.cat.requestAccounts(['kat:regtest']);
   await until(() => { popupTick(); return els.permission.hidden === false; },
     'consent prompt in popup');
-  check('consent prompt shows exact origin + chains',
+  check('consent prompt shows exact origin + chains + checklist',
     els['perm-origin'].textContent === ORIGIN
-    && els['perm-chains'].textContent.includes('kat:regtest')
-    && windows.page.cat === undefined);
+    && els['perm-host'].textContent === '8ie8ieengine.xyz'
+    && els['perm-chains'].textContent.includes('kat:regtest'));
   els['perm-approve'].click();
   const connected = await connectP;
-  check('window.cat exposed frozen after popup consent',
-    connected.state === 'AUTHORIZED' && !!windows.page.cat
-    && windows.page.cat === windows.page.katordinals
-    && Object.isFrozen(windows.page.cat));
+  check('requestAccounts returns derived tkat address after consent',
+    Array.isArray(connected) && connected[0].startsWith('tkat1p')
+    && windows.page.cat === windows.page.katordinals);
   const accounts = await windows.page.cat.getAccounts();
-  check('getAccounts returns test id only',
-    Array.isArray(accounts.accounts) && accounts.accounts[0].startsWith('kat1test'));
+  check('getAccounts returns derived tkat address',
+    Array.isArray(accounts) && accounts[0].startsWith('tkat1p'));
+  check('getNetwork honest testnet', await windows.page.cat.getNetwork() === 'testnet');
+  const bal = await windows.page.cat.getBalance();
+  check('getBalance UNKNOWN, never invented',
+    bal.unknown === true && bal.confirmed === null && bal.total === null);
+  let msgErr = null;
+  try { await windows.page.cat.signMessage('hello'); } catch (e) { msgErr = e.message; }
+  check('signMessage locked by design', msgErr === 'KAT_SIGN_MESSAGE_LOCKED');
+  let sendErr = null;
+  try { await windows.page.cat.sendKat('tkat1x', 1000); } catch (e) { sendErr = e.message; }
+  check('sendKat unavailable, never faked', sendErr === 'KAT_SEND_UNAVAILABLE');
 
   // Blind signing does not exist on any surface.
   let blindErr = null;
@@ -192,7 +234,9 @@ export async function runSandboxVerification() {
     'sign prompt in popup');
   check('popup summary matches packet (origin + amount + fee)',
     els.summary.textContent.includes(ORIGIN)
-    && els.summary.textContent.includes('49000'));
+    && els.summary.textContent.includes('49000')
+    && els['sign-origin'].textContent === ORIGIN
+    && els['sign-warning'].hidden === true);
   els.approve.click();
   await until(() => { popupTick(); return els.prompt.hidden === true; },
     'prompt consumed after approve');
@@ -202,12 +246,57 @@ export async function runSandboxVerification() {
   catch (e) { replayErr = e.message; }
   check('nonce replay rejected', replayErr === 'NONCE_REPLAY');
 
-  // Lock from popup: signing surface dies, status honest.
+  // Inscribed UTXO in inputs -> red warning in approval, then reject.
+  const packet2 = { version: 1, chainId: 'kat-regtest',
+    inputs: [{ txid: 'b'.repeat(64), vout: 1, amountSat: 20000, inscribed: true }],
+    outputs: [{ address: 'kat1testsandboxdest000000', amountSat: 19500 }],
+    feeSat: 500, nonce: 'sandbox-nonce-0002', expiresAt: Date.now() + 60000 };
+  await windows.page.cat.signPsbt({ packet: packet2 });
+  await until(() => { popupTick(); return els.prompt.hidden === false; },
+    'inscribed sign prompt in popup');
+  check('inscribed UTXO warning shown before signing',
+    els['sign-warning'].hidden === false
+    && /inscribed\/locked UTXO/.test(els['sign-warning'].textContent));
+  els.reject.click();
+  await until(() => { popupTick(); return els.prompt.hidden === true; },
+    'inscribed prompt rejected');
+
+  // Events: network switch in popup fires networkChanged + accountsChanged.
+  const events = [];
+  const onAccounts = (a) => events.push(['accountsChanged', a]);
+  windows.page.cat.on('accountsChanged', onAccounts);
+  windows.page.cat.on('networkChanged', (n) => events.push(['networkChanged', n]));
+  els['network-pill'].value = 'katRegtest';
+  els['network-pill'].onchange();
+  await until(() => events.some(([e]) => e === 'networkChanged'), 'networkChanged event');
+  check('network/account switch events reach the page',
+    events.some(([e, v]) => e === 'networkChanged' && v === 'regtest')
+    && events.some(([e, v]) => e === 'accountsChanged'
+      && Array.isArray(v) && v[0].startsWith('bcrt1p')));
+  windows.page.cat.removeListener('accountsChanged', onAccounts);
+
+  // Lock from popup: accountsChanged [] + LOCKED state reach the page.
   els.lock.click();
   await until(() => els.status.textContent.startsWith('Locked'), 'locked');
-  let lockedErr = null;
-  try { await windows.page.cat.getAccounts(); } catch (e) { lockedErr = e.message; }
-  check('locked vault refuses accounts (' + lockedErr + ')', lockedErr === 'LOCKED'); // lock propagation rejects pending as LOCKED
+  await until(() => windows.page.__katordinalsState.state === 'LOCKED', 'page LOCKED');
+  check('locked vault: getAccounts silent [], state LOCKED',
+    (await windows.page.cat.getAccounts()).length === 0);
+
+  // Unlock + reconnect (fresh consent), then disconnect revokes session.
+  els['unlock-pass'].value = 'sandbox-passphrase-1';
+  els.unlock.click();
+  await until(() => els.status.textContent.startsWith('Unlocked'), 'unlocked again');
+  const reconnectP = windows.page.cat.requestAccounts(['kat:regtest']);
+  await until(() => { popupTick(); return els.permission.hidden === false; },
+    're-consent prompt in popup');
+  els['perm-approve'].click();
+  const reconnected = await reconnectP;
+  check('reconnect after lock returns account',
+    Array.isArray(reconnected) && reconnected[0].startsWith('bcrt1p'));
+  await windows.page.cat.disconnect();
+  check('disconnect revokes session, getAccounts []',
+    (await windows.page.cat.getAccounts()).length === 0
+    && windows.page.__katordinalsState.authorized === false);
 
   return { ok: true, mode: 'vm-dom-stub (headless Chromium BLOCKED on this machine)',
     checks, passed: checks.filter((c) => c.pass).length };

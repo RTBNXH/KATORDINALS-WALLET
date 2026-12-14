@@ -1,5 +1,9 @@
 # KATORDINALS WALLET
 
+## Latest — newest first
+
+- **2026-12-14 — Extension v0.4.0: wallet setup redesign + window.cat provider:** UniSat-style KAT onboarding for new/returning users (BIP39 create/verify/import, coin type 3001, kat1/tkat/bcrt Taproot, legacy 64-hex restore preserved, emblem icons); full provider API (requestAccounts, silent getAccounts, disconnect, getNetwork, UNKNOWN getBalance, accountsChanged/networkChanged), CONNECT + PSBT approval screens, signMessage locked, send unavailable until gateway. Sandbox 24/24. See docs/WALLET-DAPP-CONNECTION-2026-12-14.md. Pre-audit testnet/regtest only, no real funds.
+
 Dual-layer wallet: extension vault (keys isolated in background) + unprivileged
 portal provider bridge + optional ephemeral web wallet design.
 Pre-audit scaffold — **mainnet gated pending external audit**. No real keys/seeds.

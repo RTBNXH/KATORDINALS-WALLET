@@ -1,26 +1,39 @@
 # KATORDINALS Provider API
 
+Full architecture + walkthrough:
+`docs/WALLET-DAPP-CONNECTION-2026-12-14.md`.
+
 Extension injects `inpage.js` on exactly two origins:
 `https://8ie8ieengine.xyz` and `https://rtbnxh.github.io`.
-Presence: `window.__katordinalsPresent === true` (grants nothing).
-Connect: `await window.__katordinalsConnect(['kat:regtest'])` — handshake
-+ user consent in the extension popup; only then the frozen provider is
-exposed as both `window.cat` and `window.katordinals` (same object),
-and `katordinals#initialized` fires.
+`window.cat` === `window.katordinals` (same frozen request-only proxy).
+Exposure grants nothing: before consent `getAccounts()` is `[]` and
+signing rejects `UNAUTHORIZED`. Background derives origin from the
+browser sender and revalidates session+origin+chain on every request.
 
-- `getAccounts()` -> `{ accounts: [publicId] }`
-- `lockStatus()` -> `{ locked: boolean }`
+- `requestAccounts(chains?)` -> `[activeAddress]`; triggers handshake +
+  CONNECT approval in the extension popup if the origin is not trusted.
+  Chains: `kat:regtest`, `kat:testnet` only.
+- `getAccounts()` -> `[activeAddress]` if connected, else `[]` (silent
+  auto-reconnect probe; bridge session resume, background revalidates).
+- `disconnect()` -> revokes this origin's session; fires
+  `accountsChanged []`.
+- `getNetwork()` -> `'regtest' | 'testnet' | 'mainnet-address-only'`.
+- `getBalance()` -> `{confirmed:null, unconfirmed:null, total:null,
+  unknown:true}` — UNKNOWN, never invented (no gateway connected).
 - `signPsbt({ packet })` -> ONLY signing method. Packet:
   `{version:1, chainId:'kat-regtest'|'kat-testnet',
-    inputs:[{txid,vout,amountSat}], outputs:[{address,amountSat}],
-    feeSat, nonce, expiresAt}` with inputs = outputs + fee.
-  Validated by the PSBT packet barrier; summary derived from the packet;
-  resolves only after extension-popup confirmation.
-- `request(method, params)` with method in
-  `kat_getAccounts | kat_signPsbt | kat_lockStatus`.
+    inputs:[{txid,vout,amountSat,inscribed?,locked?}],
+    outputs:[{address,amountSat}], feeSat, nonce, expiresAt}` with
+  inputs = outputs + fee. Barrier-validated; SIGN_TX approval shows
+  send/inputs/fee from packet bytes + inscribed-UTXO warning.
+- `signMessage()` -> rejects `KAT_SIGN_MESSAGE_LOCKED` (blind-signing
+  paths deleted 2026-12-14; returns only after external audit).
+- `sendKat()` / `sendBitcoin()` -> reject `KAT_SEND_UNAVAILABLE`
+  (no gateway/broadcast yet; never faked).
+- `on/removeListener`: `accountsChanged`, `networkChanged`.
+- `request(method, params)`: `kat_getAccounts | kat_signPsbt |
+  kat_lockStatus | kat_getNetwork | kat_getBalance | kat_disconnect`.
 
-Removed 2026-12-14 (audit blind-signing finding): `kat_signMessage`,
-`kat_signTransaction` — rejected everywhere, zero fallback.
-Origin is background-derived from the sender, never trusted from params.
-Confirmation fields from the page are rejected. Pre-audit, testnet/regtest
-only, no real funds; signatures are labelled SIMULATED until external audit.
+Confirmation fields from the page are rejected. Pre-audit,
+testnet/regtest only, no real funds; signature bytes are SIMULATED
+until external audit; nothing is broadcast.

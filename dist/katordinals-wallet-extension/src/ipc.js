@@ -1,7 +1,8 @@
 // Strict IPC schema validation. Fail closed, deterministic error codes, never throw
 // across the boundary, never partially accept a malformed message.
 export const MAX_IPC_BYTES = 16384;
-export const METHODS = Object.freeze(['kat_getAccounts', 'kat_signPsbt', 'kat_lockStatus']);
+export const METHODS = Object.freeze(['kat_getAccounts', 'kat_signPsbt', 'kat_lockStatus',
+  'kat_getNetwork', 'kat_getBalance', 'kat_disconnect']);
 
 const isPlainObject = (v) => typeof v === 'object' && v !== null && !Array.isArray(v)
   && Object.getPrototypeOf(v) === Object.prototype;

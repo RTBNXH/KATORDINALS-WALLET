@@ -196,8 +196,8 @@ await test('launch audit s1/s2/s4: stale pending prune, packet summary, entropy 
   assert.ok(read('extension/content-bridge.js').includes('noteLock'),
     'bridge propagates lock + clears session');
   const bg = read('extension/background.js');
-  const createFn = bg.slice(bg.indexOf('async function createOrRestore'));
-  assert.ok(createFn.indexOf('lockAll();') < createFn.indexOf('let material;'),
+  const createFn = bg.slice(bg.indexOf('async function saveMaterialAndUnlock'));
+  assert.ok(createFn.indexOf('lockAll();') < createFn.indexOf('adapter.saveBlob'),
     'account switch revokes sessions before replacing material');
 });
 

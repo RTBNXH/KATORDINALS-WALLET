@@ -15,9 +15,53 @@
     s.onload = () => s.remove();
     (document.head || document.documentElement).appendChild(s);
   } catch { /* fail closed: no provider */ }
-  const METHODS = new Set(['kat_getAccounts', 'kat_signPsbt', 'kat_lockStatus']);
+  const METHODS = new Set(['kat_getAccounts', 'kat_signPsbt', 'kat_lockStatus',
+    'kat_getNetwork', 'kat_getBalance', 'kat_disconnect']);
   const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
   let sessionId = null; // set only after AUTHORIZED consent decision
+  // Session resume (auto-reconnect on refresh): the session id is kept
+  // in chrome.storage.session — isolated-world only, never page-visible,
+  // cleared on disconnect/lock/browser restart. Background revalidates
+  // session + origin before the provider is re-exposed silently.
+  const SESSION_KEY = 'katordinals.session.' + window.location.origin;
+  const storeSession = async (id) => {
+    try {
+      if (id) await chrome.storage.session.set({ [SESSION_KEY]: id });
+      else await chrome.storage.session.remove(SESSION_KEY);
+    } catch { /* resume is best-effort; manual connect still works */ }
+  };
+  (async () => {
+    try {
+      const got = await chrome.storage.session.get(SESSION_KEY);
+      const saved = got && got[SESSION_KEY];
+      if (typeof saved !== 'string' || !saved) return;
+      const resumed = await send({ type: 'KAT_SESSION_RESUME', sessionId: saved });
+      if (resumed && resumed.state === 'AUTHORIZED') {
+        sessionId = saved;
+        window.postMessage({ __katordinalsExpose: true,
+          origin: resumed.origin, chains: resumed.chains }, window.location.origin);
+      } else {
+        await storeSession(null);
+      }
+    } catch { /* fail closed: stay unauthorized */ }
+  })();
+  // Provider events from the background (accountsChanged/networkChanged)
+  // relay to the page; payloads are public addresses/network names only.
+  try {
+    chrome.runtime.onMessage.addListener((msg) => {
+      if (!msg || msg.type !== 'KAT_PROVIDER_EVENT') return;
+      if (msg.origin !== window.location.origin) return;
+      if (msg.event === 'accountsChanged' && Array.isArray(msg.payload)
+        && msg.payload.length === 0) {
+        sessionId = null; storeSession(null);
+      }
+      window.postMessage({ __katordinalsEvent: true,
+        event: msg.event, payload: msg.payload }, window.location.origin);
+      if (msg.locked === true) {
+        window.postMessage({ __katordinalsLockChanged: true }, window.location.origin);
+      }
+    });
+  } catch { /* no event relay; requests still fail closed */ }
   const send = (msg) => new Promise((resolve) => {
     try {
       chrome.runtime.sendMessage(msg, (response) => {
@@ -59,7 +103,7 @@
   const noteLock = (response) => {
     const code = response && (response.state || response.error);
     if (code === 'LOCKED' || code === 'UNAUTHORIZED' || code === 'VAULT_LOCKED') {
-      sessionId = null;
+      sessionId = null; storeSession(null);
       window.postMessage({ __katordinalsLockChanged: true }, window.location.origin);
     }
   };
@@ -70,7 +114,7 @@
     if (data.__katordinalsConnect === true) {
       handshake(Array.isArray(data.chains) ? data.chains : ['kat:regtest']).then((result) => {
         if (result && result.state === 'AUTHORIZED' && typeof result.sessionId === 'string') {
-          sessionId = result.sessionId;
+          sessionId = result.sessionId; storeSession(sessionId);
           window.postMessage({ __katordinalsExpose: true, // sessionId never leaves isolated bridge (audit fix)
             origin: result.origin, chains: result.chains }, window.location.origin);
         }
@@ -102,6 +146,9 @@
           return;
         }
         noteLock(response);
+        if (data.method === 'kat_disconnect' && response.ok === true) {
+          sessionId = null; storeSession(null);
+        }
         window.postMessage({ __katordinalsResponse: true, id: data.id, response },
           window.location.origin);
       });

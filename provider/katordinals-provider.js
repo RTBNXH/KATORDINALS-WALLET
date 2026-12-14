@@ -1,61 +1,75 @@
-// KATORDINALS portal provider (unprivileged). The provider object is NOT
-// exposed until the authorization handshake completes: exact-origin
-// allowlist + HMAC challenge-response by the isolated content bridge +
-// explicit user consent in the extension permission modal. Before that,
-// only a frozen fallback state exists. The portal may ONLY request; it
-// never stores/processes keys and cannot confirm. postMessage is not
-// encrypted — background revalidates origin+session on every request,
-// so forging an expose message grants no signing capability.
+// KATORDINALS portal provider (unprivileged, UniSat-shaped, KAT-honest).
+// window.cat is a frozen request-only proxy: exposure grants nothing.
+// Every request is revalidated background-side against the authorized
+// session (exact-origin allowlist + bridge challenge-response + user
+// consent in the extension popup). Before consent, getAccounts() is []
+// and signing rejects UNAUTHORIZED. The page never stores/processes
+// keys and cannot confirm. postMessage is not encrypted; forging
+// messages grants no capability because the background derives origin
+// from the browser sender and checks the isolated-bridge session.
+//
+// Honest limits (pre-audit, testnet/regtest, no real funds):
+// - signMessage is LOCKED: blind-signing paths were deleted by design.
+// - sendKat/sendBitcoin are UNAVAILABLE: no gateway/broadcast exists.
+// - getBalance returns UNKNOWN (nulls), never invented numbers.
+// - getNetwork is 'regtest' | 'testnet' | 'mainnet-address-only'.
 (() => {
   if (window.katordinals) return;
-  const METHODS = new Set(['kat_getAccounts', 'kat_signPsbt', 'kat_lockStatus']);
+  const METHODS = new Set(['kat_getAccounts', 'kat_signPsbt', 'kat_lockStatus',
+    'kat_getNetwork', 'kat_getBalance', 'kat_disconnect']);
   const CHAINS = Object.freeze(['kat:regtest', 'kat:testnet']);
+  const EVENTS = new Set(['accountsChanged', 'networkChanged']);
   const MAX_PENDING = 8;
   const pending = new Map();
-  let exposed = false;
-  // Immutable fallback: locked/uninstalled/revoked, no error traces.
+  const listeners = new Map(); // event -> Set<fn>
+  let exposed = false; // true only after consent / session resume
   window.__katordinalsState = Object.freeze({ state: 'UNAUTHORIZED', authorized: false });
   window.__katordinalsPresent = true; // injected by extension; presence != authorization
   const rid = () => [...crypto.getRandomValues(new Uint8Array(16))]
     .map((b) => b.toString(16).padStart(2, '0')).join('');
+  function emit(event, payload) {
+    const set = listeners.get(event);
+    if (!set) return;
+    for (const fn of [...set]) { try { fn(payload); } catch { /* listener fault isolated */ } }
+  }
   window.addEventListener('message', (event) => {
     if (event.source !== window || event.origin !== window.location.origin) return;
     const d = event.data;
     if (!d) return;
-    if (d.__katordinalsExpose === true && !exposed
+    if (d.__katordinalsExpose === true
       && d.origin === window.location.origin
       && Array.isArray(d.chains) && d.chains.every((c) => CHAINS.includes(c))) {
       exposed = true;
       window.__katordinalsState = Object.freeze({ state: 'AUTHORIZED', authorized: true,
         origin: d.origin, chains: Object.freeze([...d.chains]) });
-      const provider = Object.freeze({
-          isKatordinalsWallet: true,
-          chains: window.__katordinalsState.chains,
-          request,
-          getAccounts: () => request('kat_getAccounts'),
-          lockStatus: () => request('kat_lockStatus'),
-          signPsbt: (params) => request('kat_signPsbt', params),
-        });
-      // window.cat is the short alias; both names, same frozen provider.
-      // Re-expose after a lock must not throw on the non-configurable
-      // properties defined by the first expose (same frozen shape).
-      if (!window.katordinals) Object.defineProperty(window, 'katordinals', { value: provider, writable: false, configurable: false });
-      if (!window.cat) Object.defineProperty(window, 'cat', { value: provider, writable: false, configurable: false });
       window.dispatchEvent(new Event('katordinals#initialized'));
       return;
     }
+    if (d.__katordinalsEvent === true && EVENTS.has(d.event)) {
+      // Events originate in the background, relayed by the isolated
+      // bridge. A forged same-origin event can only mislead this page's
+      // own UI; it grants no signing capability.
+      if (d.event === 'accountsChanged' && Array.isArray(d.payload)
+        && d.payload.every((a) => typeof a === 'string')) {
+        if (d.payload.length === 0) {
+          exposed = false;
+          window.__katordinalsState = Object.freeze({ state: 'UNAUTHORIZED', authorized: false });
+        }
+        emit('accountsChanged', Object.freeze([...d.payload]));
+      } else if (d.event === 'networkChanged'
+        && ['regtest', 'testnet', 'mainnet-address-only'].includes(d.payload)) {
+        emit('networkChanged', d.payload);
+      }
+      return;
+    }
     if (d.__katordinalsLockChanged === true) {
-      // Lock/revoke reactivity: state collapses, in-flight promises
-      // reject instead of hanging to the 120s timeout, and a later
-      // re-consent may re-expose. Provider object itself is frozen/
-      // non-configurable and stays, but request() fails closed until
-      // re-exposed and background revalidates every request anyway.
       exposed = false;
       window.__katordinalsState = Object.freeze({ state: 'LOCKED', authorized: false });
       for (const [pid, entry] of pending) {
         pending.delete(pid); clearTimeout(entry.timer);
         entry.reject(new Error('LOCKED'));
       }
+      emit('accountsChanged', Object.freeze([]));
       window.dispatchEvent(new Event('katordinals#lockChanged'));
       return;
     }
@@ -74,8 +88,8 @@
       if (!METHODS.has(method)) return reject(new Error('WALLET_UNKNOWN_METHOD'));
       if (params !== undefined) {
         if (!params || typeof params !== 'object' || Array.isArray(params)) return reject(new Error('WALLET_BAD_PARAMS'));
-        // Recursive bounded scan (RC hardening): nested key-material /
-        // self-confirmation / pollution keys reject at any depth.
+        // Recursive bounded scan: nested key-material / self-confirmation
+        // / pollution keys reject at any depth.
         let nodes = 0;
         const scan = (v, depth) => {
           if (depth > 8 || ++nodes > 512) return 'WALLET_PARAMS_TOO_DEEP';
@@ -105,18 +119,70 @@
       window.postMessage({ __katordinals: true, id, method, params }, window.location.origin);
     });
   }
-  // Handshake entry: portal passes its verified origin + requested chains;
-  // extension validates sender origin, runs challenge-response with the
-  // isolated bridge, and opens the permission modal. Resolves AUTHORIZED
-  // only after user consent; otherwise rejects UNAUTHORIZED / LOCKED.
-  window.__katordinalsConnect = (chains) => new Promise((resolve, reject) => {
-    const wanted = Array.isArray(chains) ? chains : ['kat:regtest'];
-    if (wanted.some((c) => !CHAINS.includes(c))) return reject(new Error('UNAUTHORIZED'));
-    if (pending.size >= MAX_PENDING) return reject(new Error('WALLET_TOO_MANY_PENDING'));
-    const id = rid();
-    const timer = setTimeout(() => { if (pending.delete(id)) reject(new Error('UNAUTHORIZED')); }, 120000);
-    pending.set(id, { resolve, reject, timer });
-    window.postMessage({ __katordinalsConnect: true, id,
-      claimedOrigin: window.location.origin, chains: wanted }, window.location.origin);
+  // Handshake entry: extension validates sender origin, runs
+  // challenge-response with the isolated bridge, opens the Connect
+  // approval in the popup. Resolves only after user consent.
+  function connect(chains) {
+    return new Promise((resolve, reject) => {
+      const wanted = Array.isArray(chains) ? chains : ['kat:regtest'];
+      if (wanted.some((c) => !CHAINS.includes(c))) return reject(new Error('UNAUTHORIZED'));
+      if (pending.size >= MAX_PENDING) return reject(new Error('WALLET_TOO_MANY_PENDING'));
+      const id = rid();
+      const timer = setTimeout(() => { if (pending.delete(id)) reject(new Error('UNAUTHORIZED')); }, 120000);
+      pending.set(id, { resolve, reject, timer });
+      window.postMessage({ __katordinalsConnect: true, id,
+        claimedOrigin: window.location.origin, chains: wanted }, window.location.origin);
+    });
+  }
+  window.__katordinalsConnect = connect;
+  async function getAccounts() {
+    if (!exposed) return []; // silent: not connected (auto-reconnect probe)
+    try {
+      const r = await request('kat_getAccounts');
+      return r && Array.isArray(r.accounts) ? r.accounts : [];
+    } catch { return []; }
+  }
+  const provider = Object.freeze({
+    isKatordinalsWallet: true,
+    chains: CHAINS,
+    request,
+    // UniSat-shaped surface, KAT-honest semantics (see header).
+    requestAccounts: async (chains) => {
+      if (!exposed) await connect(chains);
+      const accounts = await getAccounts();
+      if (!accounts.length) throw new Error('UNAUTHORIZED');
+      return accounts;
+    },
+    getAccounts,
+    disconnect: async () => {
+      if (!exposed) return;
+      try { await request('kat_disconnect'); } finally {
+        exposed = false;
+        window.__katordinalsState = Object.freeze({ state: 'UNAUTHORIZED', authorized: false });
+        emit('accountsChanged', Object.freeze([]));
+      }
+    },
+    getNetwork: async () => {
+      const r = await request('kat_getNetwork');
+      return r && typeof r.network === 'string' ? r.network : 'testnet';
+    },
+    getBalance: () => request('kat_getBalance'),
+    lockStatus: () => request('kat_lockStatus'),
+    signPsbt: (params) => request('kat_signPsbt', params),
+    // Locked by design: message signing was deleted as a blind-signing
+    // risk. Ownership proof returns only after external audit.
+    signMessage: () => Promise.reject(new Error('KAT_SIGN_MESSAGE_LOCKED')),
+    // No gateway/broadcast exists yet; sends are never faked.
+    sendKat: () => Promise.reject(new Error('KAT_SEND_UNAVAILABLE')),
+    sendBitcoin: () => Promise.reject(new Error('KAT_SEND_UNAVAILABLE')),
+    on: (event, fn) => {
+      if (!EVENTS.has(event) || typeof fn !== 'function') return;
+      if (!listeners.has(event)) listeners.set(event, new Set());
+      listeners.get(event).add(fn);
+    },
+    removeListener: (event, fn) => { listeners.get(event)?.delete(fn); },
   });
+  // window.cat is the short alias; both names, same frozen provider.
+  Object.defineProperty(window, 'katordinals', { value: provider, writable: false, configurable: false });
+  Object.defineProperty(window, 'cat', { value: provider, writable: false, configurable: false });
 })();

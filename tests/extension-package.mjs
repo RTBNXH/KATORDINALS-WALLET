@@ -18,7 +18,9 @@ assert.deepEqual(manifest.content_scripts[0].matches,
   ['https://rtbnxh.github.io/*', 'https://8ie8ieengine.xyz/*']);
 assert.deepEqual(manifest.web_accessible_resources[0].resources, ['inpage.js']);
 for (const f of ['background.js', 'content-bridge.js', 'inpage.js', 'popup.html',
-  'popup.js', 'src/vault.js', 'src/psbt-packet.js', 'core/src/keystore-unlock.js',
+  'popup.js', 'src/vault.js', 'src/psbt-packet.js', 'src/kat-core.js',
+  'icons/icon-16.png', 'icons/icon-32.png', 'icons/icon-48.png', 'icons/icon-128.png',
+  'core/src/keystore-unlock.js',
   'core/src/vault-storage.js', 'core/src/bytes.js', 'README-SIDELOAD.txt']) {
   assert.ok(existsSync(join(pkg, f)), `packaged ${f}`);
 }
@@ -40,7 +42,8 @@ const provider = readFileSync(join(root, 'provider/katordinals-provider.js'), 'u
 assert.ok(inpage.endsWith(provider), 'inpage == provider');
 assert.ok(provider.includes("'cat'") && provider.includes('signPsbt'), 'window.cat + signPsbt');
 // Blind-sign methods rejected at vault boundary; kat_signPsbt only.
-assert.deepEqual([...METHODS], ['kat_getAccounts', 'kat_signPsbt', 'kat_lockStatus']);
+assert.deepEqual([...METHODS], ['kat_getAccounts', 'kat_signPsbt', 'kat_lockStatus',
+  'kat_getNetwork', 'kat_getBalance', 'kat_disconnect']);
 const vault = new Vault();
 vault.unlockWithEphemeralSigner({ publicId: 'kat1testx', sign: async () => 'sig' });
 for (const method of ['kat_signMessage', 'kat_signTransaction', 'personal_sign']) {
@@ -51,7 +54,8 @@ for (const method of ['kat_signMessage', 'kat_signTransaction', 'personal_sign']
 }
 // Onboarding surface present, honest labels.
 const popup = readFileSync(join(pkg, 'popup.html'), 'utf8');
-for (const s of ['Create new test wallet', 'Restore from recovery code', 'NO REAL FUNDS']) {
+for (const s of ['Create New Wallet', 'I Already Have a Wallet', 'Legacy code', 'NO REAL FUNDS', 'balance UNKNOWN',
+  'Connect site', 'Cannot move funds without your explicit confirmation', 'Review transaction', 'Sign &amp; Confirm']) {
   assert.ok(popup.includes(s), `popup: ${s}`);
 }
 // Release manifest: version/commits pinned, every file hash verifies,
@@ -69,4 +73,11 @@ assert.ok(rel.files.length>=16,'manifest covers packaged files');
 const zipData=readFileSync(join(root,'dist','katordinals-wallet-extension.zip'));
 assert.equal(distRel.zip.sha256,sha(zipData),'zip sha256 verifies');
 assert.equal(distRel.zip.bytes,zipData.length,'zip bytes verify');
+const { katAddressesForMnemonic, validateMnemonic } = await import('../extension/src/kat-core.js');
+const phrase='abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+assert.equal(await validateMnemonic(phrase), true);
+const addrs=await katAddressesForMnemonic(phrase);
+assert.equal(addrs.katMain.address,'kat1p7rljyt78cmevxwy7ewv4sv2ntfdefrhngmp924upxjmas2v5c6jsgqdh99');
+assert.equal(addrs.katTest.address,'tkat1p7rljyt78cmevxwy7ewv4sv2ntfdefrhngmp924upxjmas2v5c6jsr0ff6s');
+assert.equal(addrs.katRegtest.address,'bcrt1p7rljyt78cmevxwy7ewv4sv2ntfdefrhngmp924upxjmas2v5c6jsrf5gk8');
 console.log('extension-package: sideload zip/folder, injection, PSBT-only, no-Buffer OK');

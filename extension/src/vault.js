@@ -68,7 +68,7 @@ export class Vault {
         if (p.nonce === payload.fields.nonce) return { ok: false, error: 'NONCE_ALREADY_PENDING' };
       }
       if (this.#pending.size >= 16) return { ok: false, error: 'TOO_MANY_PENDING' };
-      this.#pending.set(id, { canonical: payload.canonical, nonce: payload.fields.nonce, summary: payload.fields.summary, expiresAt: payload.fields.expiresAt, origin: sender.origin });
+      this.#pending.set(id, { canonical: payload.canonical, nonce: payload.fields.nonce, summary: payload.fields.summary, fields: payload.fields, expiresAt: payload.fields.expiresAt, origin: sender.origin });
       return { ok: true, result: { status: 'PENDING_USER_CONFIRMATION', requestId: id, summary: payload.fields.summary } };
     }
     return { ok: false, error: 'IPC_UNKNOWN_METHOD' };
@@ -77,7 +77,11 @@ export class Vault {
   pendingForUi() {
     this.#prunePending();
     return [...this.#pending.entries()].map(([requestId, p]) =>
-      ({ requestId, summary: p.summary, origin: p.origin, expiresAt: p.expiresAt }));
+      ({ requestId, summary: p.summary, origin: p.origin, expiresAt: p.expiresAt,
+        breakdown: p.fields ? { chainId: p.fields.chainId, inputs: p.fields.inputs,
+          outputs: p.fields.outputs, feeSat: p.fields.feeSat,
+          inSumSat: p.fields.inSumSat, outSumSat: p.fields.outSumSat,
+          protectedInputCount: p.fields.protectedInputCount } : null }));
   }
   // Extension-UI-only cancellation (mid-prompt close/cancel). Page cannot call this.
   cancelFromExtensionUi(requestId) {
