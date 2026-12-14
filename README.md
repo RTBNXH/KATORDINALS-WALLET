@@ -34,3 +34,35 @@ cross-repo copy in `RTBNXH/KAT-Five-Guardians`.
 
 - [KAT Full Audit 2026-12-14](KAT-FULL-AUDIT-2026-12-14.md) — whole-project audit: GO pre-audit freeze, NO-GO mainnet/live.
 - [Sideload + injection 2026-12-14](SIDELOAD-AND-INJECTION-2026-12-14.md) — zero-build package (`npm run package` -> dist folder+zip), popup create/restore/unlock onboarding, window.cat provider injection on 8ie8ieengine.xyz + rtbnxh.github.io, kat_signPsbt only, no Buffer in MV3 code.
+
+## Install the extension (pre-audit, testnet/regtest only — NO REAL FUNDS)
+
+### GUI way (beginners, no terminal)
+1. Download `katordinals-wallet-extension.zip` from the latest GitHub
+   release (or unzip the copy you were handed) and unzip it.
+2. Open `chrome://extensions` in Chrome/Edge/Brave, turn on
+   **Developer mode** (top-right), click **Load unpacked**, and select
+   the unzipped `katordinals-wallet-extension` folder.
+3. Click the KATORDINALS WALLET icon. Step 1: set a passphrase
+   (12+ characters). Step 2: tap **Create new test wallet**. Step 3:
+   write down the recovery code shown once. That is the whole setup.
+4. Visit https://8ie8ieengine.xyz or
+   https://rtbnxh.github.io/KAT-Five-Guardians/, click **Connect
+   Wallet**, then approve in the extension popup. Signing requests
+   (`kat_signPsbt` only — no blind signing) are approved in the popup.
+
+### Terminal way (power users)
+```sh
+git clone https://github.com/RTBNXH/KATORDINALS-WALLET
+cd KATORDINALS-WALLET
+npm run package   # -> dist/katordinals-wallet-extension/ + .zip, zero-build
+npm test          # full suite incl. sandbox E2E of the packaged files
+npm run sandbox   # packaged-extension flow only (vm/DOM stub)
+```
+Then Load unpacked `dist/katordinals-wallet-extension` as above.
+The zip is a binary release asset: it cannot ride a text-only repo
+push, so it must be attached to the GitHub release by hand (or built
+locally with `npm run package` — deterministic, no dependencies).
+Real-browser sideload on your own machine is the proof; the sandbox
+harness executes the packaged files but is not a browser.
+- [Sandbox + node setup 2026-12-14](SANDBOX-AND-NODE-SETUP-2026-12-14.md)

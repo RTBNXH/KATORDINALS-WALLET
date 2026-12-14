@@ -51,20 +51,24 @@ function lockAll() {
 // labelled simulated. Real KAT signing is audit-gated; no mainnet.
 async function activateSigner() {
   const ks = getKeystore();
-  const publicId = await ks.withUnlockedMaterial(async (material) => {
+  // withUnlockedMaterial returns a frozen { ok, result } wrapper (or a
+  // LOCKED/UNAUTHORIZED state) — unwrap, never treat it as the result.
+  const idOut = await ks.withUnlockedMaterial(async (material) => {
     const digest = await crypto.subtle.digest('SHA-256', material);
     return 'kat1test' + hex(digest).slice(0, 32);
   });
+  const publicId = idOut && idOut.ok === true ? idOut.result : null;
   if (!publicId || typeof publicId !== 'string') return false;
   const signer = {
     publicId,
     sign: async (canonical) => {
-      const sig = await ks.withUnlockedMaterial(async (material) => {
+      const sigOut = await ks.withUnlockedMaterial(async (material) => {
         const key = await crypto.subtle.importKey('raw', material,
           { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
         return 'SIMULATED-' + hex(await crypto.subtle.sign(
           'HMAC', key, new TextEncoder().encode(canonical)));
       });
+      const sig = sigOut && sigOut.ok === true ? sigOut.result : null;
       if (typeof sig !== 'string') throw new Error('LOCKED');
       return sig;
     },
