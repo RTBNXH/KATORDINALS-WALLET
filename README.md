@@ -33,6 +33,7 @@ explicit. See [READINESS-AUDIT-2026-12-13.md](READINESS-AUDIT-2026-12-13.md);
 cross-repo copy in `RTBNXH/KAT-Five-Guardians`.
 
 - [KAT Full Audit 2026-12-14](KAT-FULL-AUDIT-2026-12-14.md) — whole-project audit: GO pre-audit freeze, NO-GO mainnet/live.
+- [25 Questions Audit 2026-12-14](25-QUESTIONS-AUDIT-2026-12-14.md) — PASS 2 / PARTIAL 19 / FAIL 4; .cat domains, covenants, burn/treasury not built.
 - [Sideload + injection 2026-12-14](SIDELOAD-AND-INJECTION-2026-12-14.md) — zero-build package (`npm run package` -> dist folder+zip), popup create/restore/unlock onboarding, window.cat provider injection on 8ie8ieengine.xyz + rtbnxh.github.io, kat_signPsbt only, no Buffer in MV3 code.
 
 ## Install the extension (pre-audit, testnet/regtest only — NO REAL FUNDS)
