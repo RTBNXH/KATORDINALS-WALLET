@@ -2,6 +2,7 @@
 import assert from 'node:assert';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Vault } from '../extension/src/vault.js';
@@ -53,4 +54,19 @@ const popup = readFileSync(join(pkg, 'popup.html'), 'utf8');
 for (const s of ['Create new test wallet', 'Restore from recovery code', 'NO REAL FUNDS']) {
   assert.ok(popup.includes(s), `popup: ${s}`);
 }
+// Release manifest: version/commits pinned, every file hash verifies,
+// zip hash in dist/release-manifest.json matches the actual asset.
+const rel=JSON.parse(readFileSync(join(pkg,'RELEASE-MANIFEST.json'),'utf8'));
+const distRel=JSON.parse(readFileSync(join(root,'dist','release-manifest.json'),'utf8'));
+assert.equal(rel.version,manifest.version,'release version == manifest version');
+assert.deepEqual(rel.sourceCommits,{wallet:'5e94b91',guardians:'5f0410a'});
+assert.equal(rel.realFunds,false);
+const sha=(b)=>createHash('sha256').update(b).digest('hex');
+for(const f of rel.files){const data=readFileSync(join(pkg,f.path));
+  assert.equal(data.length,f.bytes,f.path+' bytes');
+  assert.equal(sha(data),f.sha256,f.path+' sha256');}
+assert.ok(rel.files.length>=16,'manifest covers packaged files');
+const zipData=readFileSync(join(root,'dist','katordinals-wallet-extension.zip'));
+assert.equal(distRel.zip.sha256,sha(zipData),'zip sha256 verifies');
+assert.equal(distRel.zip.bytes,zipData.length,'zip bytes verify');
 console.log('extension-package: sideload zip/folder, injection, PSBT-only, no-Buffer OK');

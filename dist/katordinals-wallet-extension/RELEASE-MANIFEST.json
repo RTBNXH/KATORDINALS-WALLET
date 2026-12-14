@@ -1,0 +1,93 @@
+{
+  "name": "katordinals-wallet-extension",
+  "version": "0.2.0",
+  "manifestVersion": 3,
+  "network": "testnet/regtest only",
+  "realFunds": false,
+  "sourceCommits": {
+    "wallet": "5e94b91",
+    "guardians": "5f0410a"
+  },
+  "files": [
+    {
+      "path": "README-SIDELOAD.txt",
+      "bytes": 539,
+      "sha256": "5ff387433d98945262ad5b1e9b3d960a398a38cc5171f07f724cd3273d88a8ec"
+    },
+    {
+      "path": "background.js",
+      "bytes": 8639,
+      "sha256": "baeba330d6cce2e29e11b57d14911bacebeba878e43245d91059a4c875491e3c"
+    },
+    {
+      "path": "content-bridge.js",
+      "bytes": 5250,
+      "sha256": "81e64a5bb588264f85e49b1b5fde66b1252d4f645aefb49b984cf7731608cb61"
+    },
+    {
+      "path": "core/src/bytes.js",
+      "bytes": 914,
+      "sha256": "8a5c83767a865280ac620912eeab63bf24bc25313ff67ddc047940f72567f9ad"
+    },
+    {
+      "path": "core/src/keystore-unlock.js",
+      "bytes": 7820,
+      "sha256": "c5353f52ae983f0ba26a095fb911d476db83f8798c4850c1d889f8b7a99f3c54"
+    },
+    {
+      "path": "core/src/vault-storage.js",
+      "bytes": 5031,
+      "sha256": "ffc5faa8727cf4c16a8ae16f47c7cdcd1fd152aa2e9ad542cfc053824236b15b"
+    },
+    {
+      "path": "inpage.js",
+      "bytes": 6059,
+      "sha256": "717d7db20618b6cf15174ccc1948412bb892d1a978b9371820834834a0bec269"
+    },
+    {
+      "path": "manifest.json",
+      "bytes": 1132,
+      "sha256": "0a50044aeba7d94002c20b855aafcd825b4640614cd5296bf6deeb459e556906"
+    },
+    {
+      "path": "popup.css",
+      "bytes": 777,
+      "sha256": "c685151f9b29c412ac5264bad348c55a70803ea5bf225d9ccb01b6b1176ca171"
+    },
+    {
+      "path": "popup.html",
+      "bytes": 2100,
+      "sha256": "24b5197ee21e43d18cf50da30d2b768789256bce17377c320e67de5f6258fc6f"
+    },
+    {
+      "path": "popup.js",
+      "bytes": 4414,
+      "sha256": "c36ceff96a6728f62b5d85a935c580dbfa47640ce3a939667ad6f77bc7aeafe4"
+    },
+    {
+      "path": "src/handshake.js",
+      "bytes": 13185,
+      "sha256": "a17dfbee99ed5aeb76cd187a5d98e6ec7cc8b3aec102d86a43e4717a95c7aef0"
+    },
+    {
+      "path": "src/ipc.js",
+      "bytes": 2481,
+      "sha256": "4cb80859cbf6b97e48335786516142e03060ed7b470ce00bbfea2622662ee98e"
+    },
+    {
+      "path": "src/origin.js",
+      "bytes": 1834,
+      "sha256": "c9a6e21946d1f9ecd99c31a84bc3e2ff3b8334e7eb5f1abae0dd1d076d963232"
+    },
+    {
+      "path": "src/psbt-packet.js",
+      "bytes": 3018,
+      "sha256": "7587f4e72602a3209a3f36d8c2255aecaa54a818c3de64f14d5b4611f3f0c34b"
+    },
+    {
+      "path": "src/vault.js",
+      "bytes": 5615,
+      "sha256": "889797f531828022abaacb875fe1c236b44e29f449125af66ada72da91d8e2ae"
+    }
+  ]
+}

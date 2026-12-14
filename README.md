@@ -63,6 +63,16 @@ Then Load unpacked `dist/katordinals-wallet-extension` as above.
 The zip is a binary release asset: it cannot ride a text-only repo
 push, so it must be attached to the GitHub release by hand (or built
 locally with `npm run package` — deterministic, no dependencies).
+Current asset: v0.2.0 built from Wallet `5e94b91` / Guardians
+`5f0410a`. Verify before loading: `dist/release-manifest.json`
+(also `RELEASE-MANIFEST.json` inside the zip) pins version, source
+commits, per-file SHA-256, and the zip SHA-256 —
+`sha256sum katordinals-wallet-extension.zip` must match it.
+On the portal, **Connect Wallet** opens a choice: browser extension
+(`window.cat`, detected fail-closed) or the built-in ephemeral web
+wallet (session-only, no keys in the page, signing stays in the
+extension).
 Real-browser sideload on your own machine is the proof; the sandbox
 harness executes the packaged files but is not a browser.
 - [Sandbox + node setup 2026-12-14](SANDBOX-AND-NODE-SETUP-2026-12-14.md)
+- [Release asset + modal + node modes 2026-12-14](RELEASE-ASSET-AND-MODAL-2026-12-14.md)
