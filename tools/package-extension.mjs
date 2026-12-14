@@ -1,0 +1,74 @@
+// Zero-build sideload packaging: copies extension/ + the core modules it
+// imports into dist/katordinals-wallet-extension/ (load-unpacked ready)
+// and a .zip of the same folder. No build step for the user: unzip,
+// chrome://extensions -> Developer mode -> Load unpacked -> pick folder.
+import { cpSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { join, dirname, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const outDir = join(root, 'dist', 'katordinals-wallet-extension');
+rmSync(join(root, 'dist'), { recursive: true, force: true });
+mkdirSync(outDir, { recursive: true });
+cpSync(join(root, 'extension'), outDir, { recursive: true });
+// background.js imports ../core/src/* — preserve that relative layout.
+mkdirSync(join(outDir, 'core', 'src'), { recursive: true });
+for (const f of ['bytes.js', 'vault-storage.js', 'keystore-unlock.js']) {
+  cpSync(join(root, 'core', 'src', f), join(outDir, 'core', 'src', f));
+}
+// background imports core as ../core from extension root; in the package
+// the manifest root IS the extension root, so rewrite to ./core.
+const bg = join(outDir, 'background.js');
+writeFileSync(bg, readFileSync(bg, 'utf8').replaceAll("'../core/src/", "'./core/src/"));
+writeFileSync(join(outDir, 'README-SIDELOAD.txt'),
+`KATORDINALS WALLET — pre-audit test extension
+TESTNET/REGTEST ONLY. NO REAL FUNDS. Never fund it.
+
+Install (Chrome/Edge/Brave):
+1. Unzip (if you got the .zip).
+2. Open chrome://extensions, turn on Developer mode.
+3. Click "Load unpacked" and select this folder.
+4. Click the KATORDINALS WALLET icon: create a test wallet
+   (passphrase 12+ chars), write down the recovery code shown once.
+5. Visit https://8ie8ieengine.xyz or https://rtbnxh.github.io/KAT-Five-Guardians/
+   and click Connect Wallet, then approve in the extension popup.
+`);
+
+// Minimal stored (no-compression) ZIP writer — deterministic, no deps.
+const crcTable = Array.from({ length: 256 }, (_, n) => {
+  let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0;
+});
+const crc32 = (buf) => { let c = 0xffffffff; for (const b of buf) c = crcTable[(c ^ b) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+function walk(dir) {
+  return readdirSync(dir).flatMap((e) => {
+    const p = join(dir, e);
+    return statSync(p).isDirectory() ? walk(p) : [p];
+  }).sort();
+}
+const files = walk(outDir);
+const chunks = []; const central = []; let offset = 0;
+for (const file of files) {
+  const name = 'katordinals-wallet-extension/' + relative(outDir, file).split('\\').join('/');
+  const data = readFileSync(file); const crc = crc32(data); const nameBuf = Buffer.from(name);
+  const local = Buffer.alloc(30);
+  local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4);
+  local.writeUInt32LE(crc, 14); local.writeUInt32LE(data.length, 18);
+  local.writeUInt32LE(data.length, 22); local.writeUInt16LE(nameBuf.length, 26);
+  chunks.push(local, nameBuf, data);
+  const cen = Buffer.alloc(46);
+  cen.writeUInt32LE(0x02014b50, 0); cen.writeUInt16LE(20, 4); cen.writeUInt16LE(20, 6);
+  cen.writeUInt32LE(crc, 16); cen.writeUInt32LE(data.length, 20);
+  cen.writeUInt32LE(data.length, 24); cen.writeUInt16LE(nameBuf.length, 28);
+  cen.writeUInt32LE(offset, 42);
+  central.push(cen, nameBuf);
+  offset += 30 + nameBuf.length + data.length;
+}
+const centralBuf = Buffer.concat(central);
+const end = Buffer.alloc(22);
+end.writeUInt32LE(0x06054b50, 0);
+end.writeUInt16LE(files.length, 8); end.writeUInt16LE(files.length, 10);
+end.writeUInt32LE(centralBuf.length, 12); end.writeUInt32LE(offset, 16);
+const zipPath = join(root, 'dist', 'katordinals-wallet-extension.zip');
+writeFileSync(zipPath, Buffer.concat([...chunks, centralBuf, end]));
+console.log(`packaged ${files.length} files -> ${outDir}`);
+console.log(`zip -> ${zipPath}`);

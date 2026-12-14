@@ -74,6 +74,7 @@ export class HandshakeAuthority {
   #challenges = new Map(); // challengeId -> {origin, nonce, expiresAt}
   #pendingConsent = new Map(); // consentId -> {origin, chains, prompt, expiresAt}
   #sessions = new Map(); // sessionId -> {origin, chains, expiresAt, revoked}
+  #decided = new Map(); // consentId -> {result, origin, expiresAt} single-delivery to bridge
   #locked = true;
   constructor({ allowlist = DEFAULT_ALLOWLIST, mac, randomHex,
     now = () => Date.now(), onSyncBreak = null } = {}) {
@@ -88,7 +89,7 @@ export class HandshakeAuthority {
   // Lock/uninstall/revoke: sessions die, fallback is immutable LOCKED.
   lockAll() {
     this.#locked = true;
-    this.#sessions.clear(); this.#challenges.clear(); this.#pendingConsent.clear();
+    this.#sessions.clear(); this.#challenges.clear(); this.#pendingConsent.clear(); this.#decided.clear();
     return LOCKED_STATE;
   }
   revoke(origin) {
@@ -184,15 +185,42 @@ export class HandshakeAuthority {
       if (!pending) return UNAUTHORIZED_STATE;
       this.#pendingConsent.delete(consentId);
       if (this.#locked) return LOCKED_STATE;
-      if (userApproved !== true) return UNAUTHORIZED_STATE;
+      if (userApproved !== true) {
+        this.#decided.set(consentId, { result: UNAUTHORIZED_STATE,
+          origin: pending.origin, expiresAt: this.#now() + HANDSHAKE_TTL_MS });
+        return UNAUTHORIZED_STATE;
+      }
       if (pending.expiresAt <= this.#now()) return UNAUTHORIZED_STATE;
       const sessionId = this.#randomHex(16);
       this.#sessions.set(sessionId, {
         origin: pending.origin, chains: pending.chains,
         expiresAt: this.#now() + SESSION_TTL_MS, revoked: false,
       });
-      return Object.freeze({ state: 'AUTHORIZED', authorized: true, sessionId,
+      const result = Object.freeze({ state: 'AUTHORIZED', authorized: true, sessionId,
         origin: pending.origin, chains: Object.freeze([...pending.chains]) });
+      // Bridge polls for this exactly once (consentId known only to the
+      // isolated bridge + background); popup response carries no session.
+      this.#decided.set(consentId, { result, origin: pending.origin,
+        expiresAt: this.#now() + HANDSHAKE_TTL_MS });
+      return Object.freeze({ state: 'AUTHORIZED', authorized: true,
+        origin: pending.origin, chains: Object.freeze([...pending.chains]) });
+    } catch { return UNAUTHORIZED_STATE; }
+  }
+  pendingConsentsForUi() {
+    return [...this.#pendingConsent.entries()]
+      .filter(([, p]) => p.expiresAt > this.#now())
+      .map(([consentId, p]) => ({ consentId, prompt: p.prompt }));
+  }
+  // Isolated-bridge poll: origin must match, delivery is single-use.
+  pollConsent({ consentId, senderOrigin } = {}) {
+    try {
+      if (this.#locked) return LOCKED_STATE;
+      const d = this.#decided.get(consentId);
+      if (!d) return Object.freeze({ state: 'PENDING_USER_CONSENT' });
+      if (normalizeOrigin(senderOrigin) !== d.origin) return this.#probe('CONSENT_POLL_ORIGIN_MISMATCH');
+      this.#decided.delete(consentId);
+      if (d.expiresAt <= this.#now()) return UNAUTHORIZED_STATE;
+      return d.result;
     } catch { return UNAUTHORIZED_STATE; }
   }
   // Every provider request revalidates session + origin + chain.

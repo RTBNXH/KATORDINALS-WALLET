@@ -1,3 +1,4 @@
+import { bytesToHex } from '../../core/src/bytes.js';
 // Vendor adapters — SIMULATED transports only. No vendor SDKs, no real
 // devices, no compatibility claims. Each adapter is isolated: it receives
 // only a validated packet + canonical bytes and requires on-device user
@@ -37,7 +38,7 @@ export function createVendorAdapter(id, transport) {
       }
       const digest = await globalThis.crypto.subtle.digest(
         'SHA-256', new TextEncoder().encode(`SIMULATED:${id}:${canonical}`));
-      return { ok: true, signature: `SIMULATED-${id}-${Buffer.from(digest).toString('hex')}`,
+      return { ok: true, signature: `SIMULATED-${id}-${bytesToHex(digest)}`,
         device: id, transport: transport.kind };
     },
   });

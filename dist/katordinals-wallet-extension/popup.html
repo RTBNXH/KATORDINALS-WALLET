@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>KATORDINALS WALLET</title>
+<link rel="stylesheet" href="popup.css"></head>
+<body>
+  <h1>KATORDINALS WALLET</h1>
+  <p id="status">Loading…</p>
+  <p class="warn">PRE-AUDIT · TESTNET/REGTEST ONLY · NO REAL FUNDS.
+  Never fund this wallet. Never reuse its recovery code anywhere else.</p>
+
+  <section id="onboard" hidden aria-label="Create or restore test wallet">
+    <h2 id="onboard-title">Create test wallet</h2>
+    <label>Passphrase (12+ characters)
+      <input id="pass" type="password" autocomplete="new-password"></label>
+    <label id="pass2-row">Confirm passphrase
+      <input id="pass2" type="password" autocomplete="new-password"></label>
+    <label id="restore-row" hidden>Recovery code (64 hex characters)
+      <input id="recovery" type="text" autocomplete="off" spellcheck="false"></label>
+    <div>
+      <button id="create" type="button">Create new test wallet</button>
+      <button id="restore" type="button">Restore from recovery code</button>
+      <button id="unlock" type="button" hidden>Unlock</button>
+    </div>
+    <p id="recovery-out" class="mono" hidden></p>
+  </section>
+
+  <section id="permission" hidden aria-label="Site permission request">
+    <h2>Site permission request</h2>
+    <p>Origin</p><p id="perm-origin" class="mono"></p>
+    <p>Requested chains</p><p id="perm-chains" class="mono"></p>
+    <p id="perm-warning"></p>
+    <button id="perm-approve" type="button">Approve site</button>
+    <button id="perm-reject" type="button">Reject</button>
+  </section>
+  <section id="prompt" hidden>
+    <h2>PSBT signature request</h2>
+    <p id="summary"></p>
+    <button id="approve" type="button">Approve</button>
+    <button id="reject" type="button">Reject</button>
+  </section>
+  <button id="lock" type="button">Lock</button>
+  <script src="popup.js"></script>
+</body></html>

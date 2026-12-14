@@ -5,6 +5,7 @@
 // of dApp wrappers and fed to the deterministic BIP-174 parser via the HAL;
 // the ledger/parsing logic is unaltered by this layer.
 import { DEFAULT_ALLOWLIST, isOriginAllowed, normalizeOrigin } from '../../extension/src/origin.js';
+import { bytesToBase64 as b64, base64ToBytes as unb64, hexToBytes } from '../../core/src/bytes.js';
 
 export const WC_TRANSPORT_ORIGINS = DEFAULT_ALLOWLIST; // rtbnxh.github.io, 8ie8ieengine.xyz
 export const WC_TRANSPORT_CHAINS = Object.freeze(['kat:regtest', 'kat:testnet']); // no mainnet
@@ -12,8 +13,6 @@ export const WC_TRANSPORT_METHODS = Object.freeze(['kat_signPsbt']);
 const CHAIN_MAP = Object.freeze({ 'kat:regtest': 'kat-regtest', 'kat:testnet': 'kat-testnet' });
 const MAX_PSBT_B64 = 700_000;
 const fail = (error, extra = {}) => ({ ok: false, error, ...extra });
-const b64 = (bytes) => Buffer.from(bytes).toString('base64');
-const unb64 = (s) => new Uint8Array(Buffer.from(s, 'base64'));
 
 // --- Simulated relay: in-memory topic bus. A real relay needs a Reown
 // projectId (operator-supplied via build config, never hardcoded); without
@@ -142,7 +141,7 @@ export function extractPsbtFromJsonRpc(rpc) {
   } else if (encoding === 'hex') {
     if (psbt.length === 0 || psbt.length > MAX_PSBT_B64 || psbt.length % 2 !== 0
       || !/^[0-9a-fA-F]+$/.test(psbt)) return fail('WC_PSBT_BAD_HEX');
-    bytes = new Uint8Array(Buffer.from(psbt, 'hex'));
+    bytes = hexToBytes(psbt);
   } else return fail('WC_PSBT_BAD_ENCODING');
   return { ok: true, bytes, chainId, parserChainId: CHAIN_MAP[chainId] };
 }

@@ -7,7 +7,15 @@
 // revalidated background-side, so a forged page message gains nothing.
 (() => {
   if (window.top !== window) return; // never inject into embedded frames
-  const METHODS = new Set(['kat_getAccounts', 'kat_signMessage', 'kat_signTransaction', 'kat_lockStatus']);
+  // Inject the unprivileged inpage provider (window.cat / window.katordinals
+  // after consent; presence flag + connect entry before it).
+  try {
+    const s = document.createElement('script');
+    s.src = chrome.runtime.getURL('inpage.js');
+    s.onload = () => s.remove();
+    (document.head || document.documentElement).appendChild(s);
+  } catch { /* fail closed: no provider */ }
+  const METHODS = new Set(['kat_getAccounts', 'kat_signPsbt', 'kat_lockStatus']);
   const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
   let sessionId = null; // set only after AUTHORIZED consent decision
   const send = (msg) => new Promise((resolve) => {
@@ -33,10 +41,17 @@
     const answer = await send({ type: 'KAT_HANDSHAKE_ANSWER',
       challengeId: begin.challengeId, proofHex: proof });
     if (!answer || answer.state !== 'PENDING_USER_CONSENT') return answer;
-    // Consent modal is extension UI; bridge polls the decision channel in
-    // full build. Scaffold: background returns AUTHORIZED via popup flow;
-    // until then provider stays unexposed (fail closed).
-    return answer;
+    // Consent is decided in the extension popup (user clicks Connect on
+    // the site, then approves in the popup). Poll the single-delivery
+    // decision channel; sessionId reaches only this isolated bridge.
+    const deadline = Date.now() + 110000;
+    while (Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 700));
+      const polled = await send({ type: 'KAT_CONSENT_POLL', consentId: answer.consentId });
+      if (polled && polled.state === 'AUTHORIZED') return polled;
+      if (polled && polled.state !== 'PENDING_USER_CONSENT') return polled;
+    }
+    return { state: 'UNAUTHORIZED', authorized: false };
   }
   window.addEventListener('message', (event) => {
     if (event.source !== window || event.origin !== window.location.origin) return;

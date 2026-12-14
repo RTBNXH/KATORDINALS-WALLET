@@ -1,3 +1,4 @@
+import { bytesToHex } from './bytes.js';
 // Write-only local audit log: append + digest only, no read/export API, hash
 // chained, allowlisted fields, secret-shaped data rejected. Zero telemetry:
 // this module performs no network I/O of any kind.
@@ -23,7 +24,7 @@ export class AuditLog {
     const entry = { ...clean, at: this.#now(), prev: this.#lastHash };
     const bytes = new TextEncoder().encode(JSON.stringify(entry));
     const hash = await globalThis.crypto.subtle.digest('SHA-256', bytes);
-    entry.hash = Buffer.from(hash).toString('hex');
+    entry.hash = bytesToHex(hash);
     this.#entries.push(entry);
     this.#lastHash = entry.hash;
     return { ok: true, hash: entry.hash };
@@ -36,7 +37,7 @@ export class AuditLog {
       const { hash, ...rest } = e;
       const digest = await globalThis.crypto.subtle.digest(
         'SHA-256', new TextEncoder().encode(JSON.stringify(rest)));
-      if (Buffer.from(digest).toString('hex') !== hash) return false;
+      if (bytesToHex(digest) !== hash) return false;
       prev = hash;
     }
     return prev === this.#lastHash;

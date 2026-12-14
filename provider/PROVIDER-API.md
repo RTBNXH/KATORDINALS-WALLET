@@ -1,31 +1,26 @@
-# KATORDINALS Provider API (portal integration stub)
+# KATORDINALS Provider API
 
-Portal `index.html` (kat-five-guardians, post-freeze) now detects the
-injected `window.katordinals` provider and wires Connect/signing
-request-only; the extension content bridge performs injection.
-Exposes frozen `window.katordinals`:
+Extension injects `inpage.js` on exactly two origins:
+`https://8ie8ieengine.xyz` and `https://rtbnxh.github.io`.
+Presence: `window.__katordinalsPresent === true` (grants nothing).
+Connect: `await window.__katordinalsConnect(['kat:regtest'])` — handshake
++ user consent in the extension popup; only then the frozen provider is
+exposed as both `window.cat` and `window.katordinals` (same object),
+and `katordinals#initialized` fires.
 
-- `getAccounts()` → `{ accounts: [publicId] }` (locked vault rejects)
-- `lockStatus()` → `{ locked: boolean }`
-- `signMessage(params)` / `signTransaction(params)` → resolves only after
-  extension-UI confirmation; rejects with deterministic error code otherwise.
+- `getAccounts()` -> `{ accounts: [publicId] }`
+- `lockStatus()` -> `{ locked: boolean }`
+- `signPsbt({ packet })` -> ONLY signing method. Packet:
+  `{version:1, chainId:'kat-regtest'|'kat-testnet',
+    inputs:[{txid,vout,amountSat}], outputs:[{address,amountSat}],
+    feeSat, nonce, expiresAt}` with inputs = outputs + fee.
+  Validated by the PSBT packet barrier; summary derived from the packet;
+  resolves only after extension-popup confirmation.
+- `request(method, params)` with method in
+  `kat_getAccounts | kat_signPsbt | kat_lockStatus`.
 
-Required `params` (unblinded; missing fields rejected):
-`domain: "KATORDINALS-WALLET"`, `chainId`, `action`, `summary` (8–280 chars,
-shown verbatim in prompt), `recipient`, `amount`, `nonce` (≥16 chars,
-single-use), `expiresAt` (epoch ms). Origin is derived by the extension from
-the sender, never trusted from params. Confirmation fields from the page are
-rejected. Requests time out after 120s. The portal never sees keys.
-
-## Authorization handshake (2026-12-13)
-
-`window.katordinals` is exposed only after: exact-origin whitelist
-match (background-derived sender origin), HMAC nonce challenge-response
-by the isolated content bridge, and explicit user consent in the
-extension permission modal (exact origin/chains/PSBT shown).
-`window.__katordinalsConnect(chains)` starts the flow;
-`window.__katordinalsState` is the frozen `UNAUTHORIZED` / `LOCKED` /
-`AUTHORIZED` fallback state with no error traces. postMessage is not
-encrypted; background revalidates origin+session per request. Bypass
-probes emit `NEXUS_TREASURY_SYNC_BREAK` (treasury stasis, visual only).
-Chains: `kat:regtest` / `kat:testnet` only; mainnet rejected.
+Removed 2026-12-14 (audit blind-signing finding): `kat_signMessage`,
+`kat_signTransaction` — rejected everywhere, zero fallback.
+Origin is background-derived from the sender, never trusted from params.
+Confirmation fields from the page are rejected. Pre-audit, testnet/regtest
+only, no real funds; signatures are labelled SIMULATED until external audit.

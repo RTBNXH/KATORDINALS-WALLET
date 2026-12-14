@@ -2,7 +2,8 @@
 // inside the extension background context. Never exported, never persisted here,
 // never sent over IPC. Signer is injected (WebCrypto in browser, node:crypto in tests).
 import { isOriginAllowed, DEFAULT_ALLOWLIST } from './origin.js';
-import { validateIpcMessage, buildSigningPayload } from './ipc.js';
+import { validateIpcMessage } from './ipc.js';
+import { validatePsbtPacket } from './psbt-packet.js';
 
 const MAX_NONCES = 4096;
 
@@ -49,14 +50,11 @@ export class Vault {
     if (method === 'kat_lockStatus') return { ok: true, result: { locked: this.#locked } };
     if (this.#locked || !this.#signer) return { ok: false, error: 'VAULT_LOCKED' };
     if (method === 'kat_getAccounts') return { ok: true, result: { accounts: [this.#signer.publicId] } };
-    if (method === 'kat_signMessage' || method === 'kat_signTransaction') {
-      // Page may only REQUEST. It can never confirm: confirmation fields from page are rejected.
-      if ('confirmed' in params || 'confirmationToken' in params || 'userApproved' in params) {
-        return { ok: false, error: 'PAGE_CANNOT_CONFIRM' };
-      }
-      const payload = buildSigningPayload({ ...params, origin: sender.origin });
+    if (method === 'kat_signPsbt') {
+      // Only signing path. Packet validated by the PSBT barrier; summary
+      // derived from packet bytes. Page can never confirm.
+      const payload = validatePsbtPacket(params.packet, this.#now());
       if (!payload.ok) return payload;
-      if (payload.fields.expiresAt <= this.#now()) return { ok: false, error: 'PAYLOAD_EXPIRED' };
       if (this.#usedNonces.has(payload.fields.nonce)) return { ok: false, error: 'NONCE_REPLAY' };
       if (this.#pending.has(id)) return { ok: false, error: 'DUPLICATE_REQUEST_ID' };
       for (const p of this.#pending.values()) {
@@ -64,12 +62,15 @@ export class Vault {
       }
       if (this.#pending.size >= 16) return { ok: false, error: 'TOO_MANY_PENDING' };
       this.#pending.set(id, { canonical: payload.canonical, nonce: payload.fields.nonce, summary: payload.fields.summary, expiresAt: payload.fields.expiresAt, origin: sender.origin });
-      // Prompt is rendered by extension UI (popup), displaying summary verbatim.
       return { ok: true, result: { status: 'PENDING_USER_CONFIRMATION', requestId: id, summary: payload.fields.summary } };
     }
     return { ok: false, error: 'IPC_UNKNOWN_METHOD' };
   }
 
+  pendingForUi() {
+    return [...this.#pending.entries()].map(([requestId, p]) =>
+      ({ requestId, summary: p.summary, origin: p.origin, expiresAt: p.expiresAt }));
+  }
   // Extension-UI-only cancellation (mid-prompt close/cancel). Page cannot call this.
   cancelFromExtensionUi(requestId) {
     if (!this.#pending.delete(requestId)) return { ok: false, error: 'NO_PENDING_REQUEST' };

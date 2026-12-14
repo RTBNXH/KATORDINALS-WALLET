@@ -8,13 +8,14 @@
 // so forging an expose message grants no signing capability.
 (() => {
   if (window.katordinals) return;
-  const METHODS = new Set(['kat_getAccounts', 'kat_signMessage', 'kat_signTransaction', 'kat_lockStatus']);
+  const METHODS = new Set(['kat_getAccounts', 'kat_signPsbt', 'kat_lockStatus']);
   const CHAINS = Object.freeze(['kat:regtest', 'kat:testnet']);
   const MAX_PENDING = 8;
   const pending = new Map();
   let exposed = false;
   // Immutable fallback: locked/uninstalled/revoked, no error traces.
   window.__katordinalsState = Object.freeze({ state: 'UNAUTHORIZED', authorized: false });
+  window.__katordinalsPresent = true; // injected by extension; presence != authorization
   const rid = () => [...crypto.getRandomValues(new Uint8Array(16))]
     .map((b) => b.toString(16).padStart(2, '0')).join('');
   window.addEventListener('message', (event) => {
@@ -27,18 +28,18 @@
       exposed = true;
       window.__katordinalsState = Object.freeze({ state: 'AUTHORIZED', authorized: true,
         origin: d.origin, chains: Object.freeze([...d.chains]) });
-      Object.defineProperty(window, 'katordinals', {
-        value: Object.freeze({
+      const provider = Object.freeze({
           isKatordinalsWallet: true,
           chains: window.__katordinalsState.chains,
           request,
           getAccounts: () => request('kat_getAccounts'),
           lockStatus: () => request('kat_lockStatus'),
-          signMessage: (params) => request('kat_signMessage', params),
-          signTransaction: (params) => request('kat_signTransaction', params),
-        }),
-        writable: false, configurable: false,
-      });
+          signPsbt: (params) => request('kat_signPsbt', params),
+        });
+      // window.cat is the short alias; both names, same frozen provider.
+      Object.defineProperty(window, 'katordinals', { value: provider, writable: false, configurable: false });
+      Object.defineProperty(window, 'cat', { value: provider, writable: false, configurable: false });
+      window.dispatchEvent(new Event('katordinals#initialized'));
       return;
     }
     if (d.__katordinalsResponse !== true || typeof d.id !== 'string') return;

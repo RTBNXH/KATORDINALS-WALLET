@@ -2,6 +2,7 @@
 // SDKs. Routes an approved packet to a selected adapter (or local vault
 // signer callback). Fail-lock + audit integrated; nonce single-use.
 import { validatePsbtPacket } from './psbt.js';
+import { bytesToHex } from '../../core/src/bytes.js';
 import { parsePsbt, verifyRenderBinding, PsbtParseError } from './psbt-parser.js';
 
 export class Hal {
@@ -85,7 +86,7 @@ export class Hal {
   }
   async fingerprint(canonical) {
     const d = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical));
-    return Buffer.from(d).toString('hex');
+    return bytesToHex(d);
   }
   // Prepare = validate + human-readable summary + fingerprint for display.
   async prepare(packet) {

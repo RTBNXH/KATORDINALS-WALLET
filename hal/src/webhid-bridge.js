@@ -5,6 +5,7 @@
 // on-device, only the signature returns. Simulated HID devices exercise
 // the identical path in tests; no real device/SDK claims.
 import { validatePsbtPacket } from './psbt.js';
+import { bytesToHex } from '../../core/src/bytes.js';
 import { parsePsbt, verifyRenderBinding, PsbtParseError } from './psbt-parser.js';
 
 export const HID_VENDOR_FILTERS = Object.freeze({
@@ -37,7 +38,7 @@ export function createSimulatedHidDevice(vendor) {
     async signDigest() {
       const digest = await globalThis.crypto.subtle.digest('SHA-256',
         new TextEncoder().encode(`SIM-HID:${vendor}:${reports.flatMap(([, d]) => d).join(',')}`));
-      return `SIMULATED-HID-${vendor}-${Buffer.from(digest).toString('hex')}`;
+      return `SIMULATED-HID-${vendor}-${bytesToHex(digest)}`;
     },
   };
 }

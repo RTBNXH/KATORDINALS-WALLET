@@ -47,9 +47,14 @@ async function toConsent(a, { origin = GOOD, chains = ['kat:regtest'] } = {}) {
   assert.equal(pageDecide.state, 'UNAUTHORIZED', 'page cannot consent');
   assert.equal(signals.at(-1).type, 'NEXUS_TREASURY_SYNC_BREAK');
   const consent2 = await toConsent(a);
-  const auth = a.decideConsent(consent2.consentId,
+  const decided = a.decideConsent(consent2.consentId,
     { userApproved: true, fromExtensionUi: true });
+  assert.equal(decided.state, 'AUTHORIZED');
+  assert.equal(decided.sessionId, undefined, 'popup response carries no session');
+  const auth = a.pollConsent({ consentId: consent2.consentId, senderOrigin: GOOD });
   assert.equal(auth.state, 'AUTHORIZED');
+  assert.equal(a.pollConsent({ consentId: consent2.consentId, senderOrigin: GOOD }).state,
+    'PENDING_USER_CONSENT', 'consent delivery single-use');
   const provider = a.exposeProvider(auth.sessionId, (m, p, sid) => ({ m, sid }), GOOD);
   assert.equal(a.exposeProvider(auth.sessionId, () => {}, 'https://evil.example'), null,
     'sessionId alone does not expose provider from another origin');
@@ -110,14 +115,14 @@ async function toConsent(a, { origin = GOOD, chains = ['kat:regtest'] } = {}) {
   assert.equal(a.decideConsent(consent.consentId,
     { userApproved: false, fromExtensionUi: true }), UNAUTHORIZED_STATE);
   const consent2 = await toConsent(a);
-  const auth = a.decideConsent(consent2.consentId,
-    { userApproved: true, fromExtensionUi: true });
+  a.decideConsent(consent2.consentId, { userApproved: true, fromExtensionUi: true });
+  const auth = a.pollConsent({ consentId: consent2.consentId, senderOrigin: GOOD });
   assert.equal(a.revoke(GOOD), UNAUTHORIZED_STATE);
   assert.equal(a.authorizeRequest({ sessionId: auth.sessionId, senderOrigin: GOOD }),
     UNAUTHORIZED_STATE, 'revoked session dead');
   const consent3 = await toConsent(a);
-  const auth3 = a.decideConsent(consent3.consentId,
-    { userApproved: true, fromExtensionUi: true });
+  a.decideConsent(consent3.consentId, { userApproved: true, fromExtensionUi: true });
+  const auth3 = a.pollConsent({ consentId: consent3.consentId, senderOrigin: GOOD });
   assert.equal(a.lockAll(), LOCKED_STATE);
   assert.equal(a.authorizeRequest({ sessionId: auth3.sessionId, senderOrigin: GOOD }),
     LOCKED_STATE, 'lock kills sessions');

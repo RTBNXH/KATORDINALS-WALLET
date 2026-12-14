@@ -22,11 +22,12 @@ function ephemeralSigner() {
   };
 }
 const GOOD_ORIGIN = 'https://rtbnxh.github.io';
-const params = (nonce) => ({
-  domain: 'KATORDINALS-WALLET', chainId: 'kat-regtest', action: 'sign-message',
-  summary: 'Sign login challenge for KATORDINALS portal', recipient: 'kat1testrecipient',
-  amount: '0', nonce, expiresAt: Date.now() + 60000,
-});
+const params = (nonce, over = {}) => ({ packet: {
+  version: 1, chainId: 'kat-regtest',
+  inputs: [{ txid: 'a'.repeat(64), vout: 0, amountSat: 10000 }],
+  outputs: [{ address: 'kat1testrecipient', amountSat: 9500 }],
+  feeSat: 500, nonce, expiresAt: Date.now() + 60000, ...over,
+} });
 async function unlockedVault() {
   const signer = ephemeralSigner();
   const vault = new Vault();
@@ -37,7 +38,7 @@ async function unlockedVault() {
 await test('happy path: request -> extension UI confirm -> verifiable signature', async () => {
   const { vault, signer } = await unlockedVault();
   const r = await vault.handlePageMessage(
-    { id: 'req_00000001', method: 'kat_signMessage', params: params('nonce-happy-00000001') },
+    { id: 'req_00000001', method: 'kat_signPsbt', params: params('nonce-happy-00000001') },
     { origin: GOOD_ORIGIN, frameId: 0 });
   assert.equal(r.ok, true); assert.equal(r.result.status, 'PENDING_USER_CONFIRMATION');
   const c = await vault.confirmFromExtensionUi('req_00000001', { userApproved: true });
@@ -50,8 +51,8 @@ await test('malformed IPC fails closed (500-case fuzz sweep)', async () => {
   const bad = [null, undefined, 42, 'x', [], {}, { id: 1 }, { id: 'short', method: 'kat_getAccounts' },
     { id: 'req_00000002', method: 'kat_evil' }, { id: 'req_00000002', method: 'kat_getAccounts', extra: 1 },
     { id: 'req_00000002', method: 'kat_getAccounts', params: [] },
-    { id: 'req_00000002', method: 'kat_signMessage', params: { privateKey: 'x' } },
-    { id: 'req_00000002', method: 'kat_signMessage', params: { seedPhrase: 'x' } },
+    { id: 'req_00000002', method: 'kat_signPsbt', params: { privateKey: 'x' } },
+    { id: 'req_00000002', method: 'kat_signPsbt', params: { seedPhrase: 'x' } },
     { id: 'req_00000002', method: 'kat_getAccounts', params: { blob: 'A'.repeat(20000) } }];
   let cases = 0;
   for (let i = 0; i < 40; i++) for (const m of bad) {
@@ -78,38 +79,38 @@ await test('origin spoofing rejected (subdomain, suffix, http, credentials, unic
 await test('clickjacking: embedded frame and page self-confirmation rejected', async () => {
   const { vault } = await unlockedVault();
   let r = await vault.handlePageMessage(
-    { id: 'req_00000005', method: 'kat_signMessage', params: params('nonce-frame-00000001') },
+    { id: 'req_00000005', method: 'kat_signPsbt', params: params('nonce-frame-00000001') },
     { origin: GOOD_ORIGIN, frameId: 3, embedded: true });
   assert.equal(r.error, 'FRAME_EMBEDDED_REJECTED');
   r = await vault.handlePageMessage(
-    { id: 'req_00000006', method: 'kat_signMessage', params: { ...params('nonce-frame-00000002'), confirmed: true } },
+    { id: 'req_00000006', method: 'kat_signPsbt', params: { ...params('nonce-frame-00000002'), confirmed: true } },
     { origin: GOOD_ORIGIN, frameId: 0 });
   assert.equal(r.error, 'PAGE_CANNOT_CONFIRM');
   r = await vault.handlePageMessage(
-    { id: 'req_00000007', method: 'kat_signMessage', params: params('nonce-frame-00000003') },
+    { id: 'req_00000007', method: 'kat_signPsbt', params: params('nonce-frame-00000003') },
     { origin: GOOD_ORIGIN, frameId: 0, topOrigin: 'https://evil.com' });
   assert.equal(r.error, 'ORIGIN_FRAME_MISMATCH');
 });
 
 await test('signature replay + blind signing + expiry rejected', async () => {
   const { vault } = await unlockedVault();
-  const msg = { id: 'req_00000008', method: 'kat_signMessage', params: params('nonce-replay-0000001') };
+  const msg = { id: 'req_00000008', method: 'kat_signPsbt', params: params('nonce-replay-0000001') };
   assert.equal((await vault.handlePageMessage(msg, { origin: GOOD_ORIGIN, frameId: 0 })).ok, true);
   assert.equal((await vault.confirmFromExtensionUi('req_00000008', { userApproved: true })).ok, true);
   const replay = await vault.handlePageMessage(
-    { id: 'req_00000009', method: 'kat_signMessage', params: params('nonce-replay-0000001') },
+    { id: 'req_00000009', method: 'kat_signPsbt', params: params('nonce-replay-0000001') },
     { origin: GOOD_ORIGIN, frameId: 0 });
   assert.equal(replay.error, 'NONCE_REPLAY');
   const blind = await vault.handlePageMessage(
-    { id: 'req_00000010', method: 'kat_signMessage', params: { ...params('nonce-blind-00000001'), summary: '' } },
+    { id: 'req_00000010', method: 'kat_signPsbt', params: params('nonce-blind-00000001', { feeSat: 999 }) },
     { origin: GOOD_ORIGIN, frameId: 0 });
   assert.equal(blind.ok, false);
   const expired = await vault.handlePageMessage(
-    { id: 'req_00000011', method: 'kat_signMessage', params: { ...params('nonce-expired-000001'), expiresAt: Date.now() - 1 } },
+    { id: 'req_00000011', method: 'kat_signPsbt', params: params('nonce-expired-000001', { expiresAt: Date.now() - 1 }) },
     { origin: GOOD_ORIGIN, frameId: 0 });
   assert.equal(expired.error, 'PAYLOAD_EXPIRED');
   const rejected = await vault.handlePageMessage(
-    { id: 'req_00000012', method: 'kat_signMessage', params: params('nonce-reject-0000001') },
+    { id: 'req_00000012', method: 'kat_signPsbt', params: params('nonce-reject-0000001') },
     { origin: GOOD_ORIGIN, frameId: 0 });
   assert.equal(rejected.ok, true);
   assert.equal((await vault.confirmFromExtensionUi('req_00000012', { userApproved: false })).error, 'USER_REJECTED');
@@ -118,12 +119,12 @@ await test('signature replay + blind signing + expiry rejected', async () => {
 await test('locked vault signs nothing; lock clears pending', async () => {
   const vault = new Vault();
   const r = await vault.handlePageMessage(
-    { id: 'req_00000013', method: 'kat_signMessage', params: params('nonce-locked-0000001') },
+    { id: 'req_00000013', method: 'kat_signPsbt', params: params('nonce-locked-0000001') },
     { origin: GOOD_ORIGIN, frameId: 0 });
   assert.equal(r.error, 'VAULT_LOCKED');
   const { vault: v2 } = await unlockedVault();
   await v2.handlePageMessage(
-    { id: 'req_00000014', method: 'kat_signMessage', params: params('nonce-locked-0000002') },
+    { id: 'req_00000014', method: 'kat_signPsbt', params: params('nonce-locked-0000002') },
     { origin: GOOD_ORIGIN, frameId: 0 });
   v2.lock();
   assert.equal((await v2.confirmFromExtensionUi('req_00000014', { userApproved: true })).error, 'NO_PENDING_REQUEST');
@@ -156,7 +157,8 @@ await test('source invariants: no innerHTML, no persistence, no key export, CSP 
   const manifest = JSON.parse(readFileSync(join(root, 'extension/manifest.json'), 'utf8'));
   assert.equal(manifest.manifest_version, 3);
   assert.ok(manifest.content_security_policy.extension_pages.includes("default-src 'none'"));
-  assert.deepEqual(manifest.web_accessible_resources, []);
+  assert.deepEqual(manifest.web_accessible_resources,
+    [{ resources: ['inpage.js'], matches: ['https://rtbnxh.github.io/*', 'https://8ie8ieengine.xyz/*'] }]);
   assert.ok(!JSON.stringify(manifest).includes('<all_urls>'));
 });
 

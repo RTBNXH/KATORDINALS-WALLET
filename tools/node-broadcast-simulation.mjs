@@ -34,10 +34,11 @@ export async function runBroadcastSimulation() {
     };
     const wire = serializeTx(tx);
     const req = await vault.handlePageMessage(
-      { id: `sim_${nonce.slice(-8)}`, method: 'kat_signTransaction', params: {
-        domain: 'KATORDINALS-WALLET', chainId: tx.chainId, action: 'sign-transaction',
-        summary: `Send ${tx.amount} KAT to ${tx.to} (simulation)`,
-        recipient: tx.to, amount: tx.amount, nonce, expiresAt: tx.expiresAt } },
+      { id: `sim_${nonce.slice(-8)}`, method: 'kat_signPsbt', params: { packet: {
+        version: 1, chainId: tx.chainId,
+        inputs: [{ txid: 'c'.repeat(64), vout: 0, amountSat: 10000 }],
+        outputs: [{ address: tx.to, amountSat: 9500 }],
+        feeSat: 500, nonce, expiresAt: tx.expiresAt } } },
       { origin: 'https://rtbnxh.github.io', frameId: 0 });
     if (!req.ok) return { tx, wire, error: req.error };
     const conf = await vault.confirmFromExtensionUi(`sim_${nonce.slice(-8)}`, { userApproved: true });

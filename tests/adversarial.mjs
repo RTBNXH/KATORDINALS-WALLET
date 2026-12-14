@@ -20,20 +20,21 @@ function signer() {
     sign: async (c) => nodeSign(null, Buffer.from(c), privateKey).toString('hex'),
     verify: (c, s) => nodeVerify(null, Buffer.from(c), publicKey, Buffer.from(s, 'hex')) };
 }
-const params = (nonce, over = {}) => ({ domain: 'KATORDINALS-WALLET', chainId: 'kat-regtest',
-  action: 'sign-message', summary: 'Sign login challenge for KATORDINALS portal',
-  recipient: 'kat1testrecipient', amount: '0', nonce, expiresAt: Date.now() + 60000, ...over });
+const params = (nonce, over = {}) => ({ packet: { version: 1, chainId: 'kat-regtest',
+  inputs: [{ txid: 'b'.repeat(64), vout: 0, amountSat: 10000 }],
+  outputs: [{ address: 'kat1testrecipient', amountSat: 9500 }],
+  feeSat: 500, nonce, expiresAt: Date.now() + 60000, ...over } });
 async function unlocked() { const s = signer(); const v = new Vault(); v.unlockWithEphemeralSigner(s); return { v, s }; }
-const msg = (id, nonce, over) => ({ id, method: 'kat_signMessage', params: params(nonce, over) });
+const msg = (id, nonce, over) => ({ id, method: 'kat_signPsbt', params: params(nonce, over) });
 
 // Provider sandbox: runs the real provider file against a fake window.
 function providerSandbox() {
   const listeners = []; const posted = []; const timers = [];
   const win = { location: { origin: GOOD }, katordinals: undefined,
-    addEventListener: (t, fn) => listeners.push(fn),
+    addEventListener: (t, fn) => listeners.push(fn), dispatchEvent: () => true,
     postMessage: (data, origin) => posted.push({ data, origin }) };
   win.window = win; win.top = win;
-  const sandbox = { window: win, crypto: globalThis.crypto, console,
+  const sandbox = { window: win, crypto: globalThis.crypto, console, Event: class { constructor(type) { this.type = type; } },
     setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; }, clearTimeout: () => {} };
   vm.createContext(sandbox);
   vm.runInContext(readFileSync(join(root, 'provider/katordinals-provider.js'), 'utf8'), sandbox);
@@ -52,18 +53,18 @@ export async function runAdversarialMatrix() {
   // 1 Malformed IPC
   { const { v } = await unlocked(); let n = 0;
     const bad = [null, 42, [], {}, { id: 'x' }, { id: 'req_bad_0001', method: 'kat_evil' },
-      msg('req_bad_0002', 'nonce-bad-0000000001', { amount: { evil: 1 } }),
-      msg('req_bad_0003', 'nonce-bad-0000000002', { amount: '-5' }),
+      msg('req_bad_0002', 'nonce-bad-0000000001', { feeSat: { evil: 1 } }),
+      msg('req_bad_0003', 'nonce-bad-0000000002', { feeSat: -5 }),
       msg('req_bad_0004', 'nonce-bad-0000000003', { chainId: 'kat-mainnet' }),
-      msg('req_bad_0005', 'nonce-bad-0000000004', { recipient: ['a'] })];
+      msg('req_bad_0005', 'nonce-bad-0000000004', { outputs: [{ address: ['a'], amountSat: 9500 }] })];
     for (let i = 0; i < 60; i++) for (const m of bad) {
       assert.equal((await v.handlePageMessage(m, { origin: GOOD, frameId: 0 })).ok, false); n++; }
     row('1 malformed IPC', 'extension', n >= 500, `${n} cases rejected`); }
   { const { api, posted } = providerSandbox();
     assert.ok(await rejects(api.request('kat_evil')));
-    assert.ok(await rejects(api.signMessage({ privateKey: 'x' })));
-    assert.ok(await rejects(api.signMessage({ blob: 'A'.repeat(20000) })));
-    assert.ok(await rejects(api.signMessage({ confirmed: true })));
+    assert.ok(await rejects(api.signPsbt({ privateKey: 'x' })));
+    assert.ok(await rejects(api.signPsbt({ blob: 'A'.repeat(20000) })));
+    assert.ok(await rejects(api.signPsbt({ confirmed: true })));
     assert.equal(posted.length, 0);
     row('1 malformed IPC', 'web/portal', true, 'unknown/key/oversized/confirm rejected pre-bridge, 0 posted'); }
 

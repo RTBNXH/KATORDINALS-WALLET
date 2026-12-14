@@ -9,8 +9,7 @@ export const MIN_PBKDF2_ITERATIONS = 100_000;
 const MAX_PBKDF2_ITERATIONS = 2_000_000;
 const STORAGE_KEY = 'katordinals.vault.blob.v1';
 const subtle = () => globalThis.crypto.subtle;
-const b64 = (bytes) => Buffer.from(bytes).toString('base64');
-const unb64 = (s) => new Uint8Array(Buffer.from(s, 'base64'));
+import { bytesToBase64 as b64, base64ToBytes as unb64 } from './bytes.js';
 
 function fail(error) { return { ok: false, error }; }
 
