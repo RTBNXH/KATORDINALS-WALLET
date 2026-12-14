@@ -39,9 +39,26 @@
           signPsbt: (params) => request('kat_signPsbt', params),
         });
       // window.cat is the short alias; both names, same frozen provider.
-      Object.defineProperty(window, 'katordinals', { value: provider, writable: false, configurable: false });
-      Object.defineProperty(window, 'cat', { value: provider, writable: false, configurable: false });
+      // Re-expose after a lock must not throw on the non-configurable
+      // properties defined by the first expose (same frozen shape).
+      if (!window.katordinals) Object.defineProperty(window, 'katordinals', { value: provider, writable: false, configurable: false });
+      if (!window.cat) Object.defineProperty(window, 'cat', { value: provider, writable: false, configurable: false });
       window.dispatchEvent(new Event('katordinals#initialized'));
+      return;
+    }
+    if (d.__katordinalsLockChanged === true) {
+      // Lock/revoke reactivity: state collapses, in-flight promises
+      // reject instead of hanging to the 120s timeout, and a later
+      // re-consent may re-expose. Provider object itself is frozen/
+      // non-configurable and stays, but request() fails closed until
+      // re-exposed and background revalidates every request anyway.
+      exposed = false;
+      window.__katordinalsState = Object.freeze({ state: 'LOCKED', authorized: false });
+      for (const [pid, entry] of pending) {
+        pending.delete(pid); clearTimeout(entry.timer);
+        entry.reject(new Error('LOCKED'));
+      }
+      window.dispatchEvent(new Event('katordinals#lockChanged'));
       return;
     }
     if (d.__katordinalsResponse !== true || typeof d.id !== 'string') return;
@@ -97,6 +114,7 @@
   window.__katordinalsConnect = (chains) => new Promise((resolve, reject) => {
     const wanted = Array.isArray(chains) ? chains : ['kat:regtest'];
     if (wanted.some((c) => !CHAINS.includes(c))) return reject(new Error('UNAUTHORIZED'));
+    if (pending.size >= MAX_PENDING) return reject(new Error('WALLET_TOO_MANY_PENDING'));
     const id = rid();
     const timer = setTimeout(() => { if (pending.delete(id)) reject(new Error('UNAUTHORIZED')); }, 120000);
     pending.set(id, { resolve, reject, timer });

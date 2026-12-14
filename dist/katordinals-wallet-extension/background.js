@@ -79,6 +79,10 @@ async function activateSigner() {
   return true;
 }
 async function createOrRestore({ passphrase, recoveryCodeHex }) {
+  // Account switch: replacing the vault material revokes every existing
+  // dApp session + pending sign first, so a session authorized for the
+  // old account can never read/sign with the new signer.
+  lockAll();
   let material;
   if (recoveryCodeHex) {
     try { material = hexToBytes(String(recoveryCodeHex).replace(/[\s-]/g, '')); }

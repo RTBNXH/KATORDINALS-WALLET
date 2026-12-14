@@ -207,7 +207,7 @@ export async function runSandboxVerification() {
   await until(() => els.status.textContent.startsWith('Locked'), 'locked');
   let lockedErr = null;
   try { await windows.page.cat.getAccounts(); } catch (e) { lockedErr = e.message; }
-  check('locked vault refuses accounts (' + lockedErr + ')', lockedErr === 'UNAUTHORIZED');
+  check('locked vault refuses accounts (' + lockedErr + ')', lockedErr === 'LOCKED'); // lock propagation rejects pending as LOCKED
 
   return { ok: true, mode: 'vm-dom-stub (headless Chromium BLOCKED on this machine)',
     checks, passed: checks.filter((c) => c.pass).length };

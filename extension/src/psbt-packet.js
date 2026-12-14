@@ -40,7 +40,9 @@ export function validatePsbtPacket(p, now = Date.now()) {
     feeSat:p.feeSat, nonce:p.nonce, expiresAt:p.expiresAt });
   const summary = ['Chain: '+p.chainId,
     ...p.outputs.map(o=>'Send '+o.amountSat+' sat to '+o.address),
-    'Fee: '+p.feeSat+' sat', 'Inputs: '+p.inputs.length].join('\n');
+    'Fee: '+p.feeSat+' sat',
+    'Inputs: '+p.inputs.length+' totalling '+inSum+' sat',
+    'Expires: '+new Date(p.expiresAt).toISOString()].join('\n');
   return { ok:true, canonical, summary, feeSat:p.feeSat,
     fields:{ nonce:p.nonce, expiresAt:p.expiresAt, summary, chainId:p.chainId } };
 }

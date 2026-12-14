@@ -27,6 +27,12 @@ export class Vault {
     return { ok: true };
   }
   lock() { this.#signer = null; this.#locked = true; this.#pending.clear(); return { ok: true }; }
+  // Stale-pending sweep (launch audit): expired sign requests must not
+  // linger in the popup or count against the pending cap forever.
+  #prunePending() {
+    const now = this.#now();
+    for (const [id, p] of this.#pending) if (p.expiresAt <= now) this.#pending.delete(id);
+  }
   get locked() { return this.#locked; }
 
   // Entry point for page-originated IPC. sender = { origin, frameId, topOrigin, embedded }
@@ -53,6 +59,7 @@ export class Vault {
     if (method === 'kat_signPsbt') {
       // Only signing path. Packet validated by the PSBT barrier; summary
       // derived from packet bytes. Page can never confirm.
+      this.#prunePending();
       const payload = validatePsbtPacket(params.packet, this.#now());
       if (!payload.ok) return payload;
       if (this.#usedNonces.has(payload.fields.nonce)) return { ok: false, error: 'NONCE_REPLAY' };
@@ -68,6 +75,7 @@ export class Vault {
   }
 
   pendingForUi() {
+    this.#prunePending();
     return [...this.#pending.entries()].map(([requestId, p]) =>
       ({ requestId, summary: p.summary, origin: p.origin, expiresAt: p.expiresAt }));
   }

@@ -53,6 +53,16 @@
     }
     return { state: 'UNAUTHORIZED', authorized: false };
   }
+  // Lock/revoke propagation: any LOCKED/UNAUTHORIZED verdict from the
+  // background kills the bridge session and notifies the page, so the
+  // portal drops its account instead of showing stale AUTHORIZED.
+  const noteLock = (response) => {
+    const code = response && (response.state || response.error);
+    if (code === 'LOCKED' || code === 'UNAUTHORIZED' || code === 'VAULT_LOCKED') {
+      sessionId = null;
+      window.postMessage({ __katordinalsLockChanged: true }, window.location.origin);
+    }
+  };
   window.addEventListener('message', (event) => {
     if (event.source !== window || event.origin !== window.location.origin) return;
     const data = event.data;
@@ -64,6 +74,7 @@
           window.postMessage({ __katordinalsExpose: true, // sessionId never leaves isolated bridge (audit fix)
             origin: result.origin, chains: result.chains }, window.location.origin);
         }
+        if (!result || result.state !== 'AUTHORIZED') noteLock(result);
         window.postMessage({ __katordinalsResponse: true, id: data.id,
           response: result && result.state === 'AUTHORIZED'
             ? { ok: true, result: { state: 'AUTHORIZED', origin: result.origin, chains: result.chains } }
@@ -90,6 +101,7 @@
             response: { ok: false, error: 'UNAUTHORIZED' } }, window.location.origin);
           return;
         }
+        noteLock(response);
         window.postMessage({ __katordinalsResponse: true, id: data.id, response },
           window.location.origin);
       });

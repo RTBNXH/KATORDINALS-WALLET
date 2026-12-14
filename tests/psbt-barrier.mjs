@@ -227,4 +227,17 @@ await test('fuzz: 1000 deterministic mutations never crash, never silently keep 
   console.log(`  fuzz: ${rejected} rejected, ${acceptedDifferent} accepted-with-different-hash, 0 crashes`);
 });
 
+await test('launch audit s4: locktime + sequence rendered, never silently approved', () => {
+  const a = parse(goodPsbt({ top: { locktime: 800000 },
+    input: { sequence: 0xfffffffd } }));
+  assert.equal(a.locktime, 800000);
+  assert.equal(a.inputs[0].sequence, 0xfffffffd);
+  const text = a.display.lines.join('\n');
+  assert.match(text, /Locktime: 800000 \(not valid before block height 800000\)/);
+  assert.match(text, /Input 1 sequence: 0xfffffffd \(replace-by-fee signalled\)/);
+  const plain = parse(goodPsbt()).display.lines.join('\n');
+  assert.match(plain, /Locktime: 0 \(no timelock/);
+  assert.match(plain, /sequence: 0xfffffffd/);
+});
+
 console.log(`\npsbt-barrier ${passed} tests passed`);

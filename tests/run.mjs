@@ -162,4 +162,43 @@ await test('source invariants: no innerHTML, no persistence, no key export, CSP 
   assert.ok(!JSON.stringify(manifest).includes('<all_urls>'));
 });
 
+await test('launch audit s1/s2/s4: stale pending prune, packet summary, entropy bounds, lock reactivity wiring', async () => {
+  // Stale pending: expired sign request leaves popup + frees cap slot.
+  let now = Date.now();
+  const v = new Vault({ now: () => now });
+  v.unlockWithEphemeralSigner(ephemeralSigner());
+  const r1 = await v.handlePageMessage(
+    { id: 'req_stale00001', method: 'kat_signPsbt',
+      params: params('nonce-stale-00000001', { expiresAt: now + 1000 }) },
+    { origin: GOOD_ORIGIN, frameId: 0 });
+  assert.equal(r1.result.status, 'PENDING_USER_CONFIRMATION');
+  assert.match(r1.result.summary, /totalling 10000 sat/);
+  assert.match(r1.result.summary, /Expires: /);
+  assert.equal(v.pendingForUi().length, 1);
+  now += 2000;
+  assert.equal(v.pendingForUi().length, 0, 'expired pending pruned from UI');
+  assert.equal((await v.confirmFromExtensionUi('req_stale00001',
+    { userApproved: true })).error, 'NO_PENDING_REQUEST');
+  // Entropy helper bounds.
+  const { randomBytes } = await import('../web-wallet/src/random.js');
+  assert.equal(randomBytes(16).length, 32);
+  assert.throws(() => randomBytes(0), /BAD_RANDOM_LENGTH/);
+  assert.throws(() => randomBytes(65537), /BAD_RANDOM_LENGTH/);
+  assert.throws(() => randomBytes(1.5), /BAD_RANDOM_LENGTH/);
+  // Lock reactivity + connect cap + account-switch revocation wiring.
+  const read = (f) => readFileSync(join(root, f), 'utf8');
+  for (const f of ['provider/katordinals-provider.js', 'extension/inpage.js']) {
+    const src = read(f);
+    assert.ok(src.includes('__katordinalsLockChanged'), f + ' lock handler');
+    assert.ok(src.includes('katordinals#lockChanged'), f + ' lock event');
+    assert.ok(src.includes('WALLET_TOO_MANY_PENDING'), f + ' pending cap');
+  }
+  assert.ok(read('extension/content-bridge.js').includes('noteLock'),
+    'bridge propagates lock + clears session');
+  const bg = read('extension/background.js');
+  const createFn = bg.slice(bg.indexOf('async function createOrRestore'));
+  assert.ok(createFn.indexOf('lockAll();') < createFn.indexOf('let material;'),
+    'account switch revokes sessions before replacing material');
+});
+
 console.log(`\n${passed} tests passed`);

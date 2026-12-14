@@ -407,6 +407,15 @@ export function parsePsbt(input, opts = {}) {
       : `Send ${o.valueSat} sat (${kat(o.valueSat)}) to ${o.address} (${o.scriptType})`),
     `Fee: ${feeSat} sat (${feeRateSatVb} sat/vB)`,
     `From ${inputs.length} input${inputs.length === 1 ? '' : 's'} totalling ${totalIn} sat`,
+    // Replay-relevant fields are shown, never silently approved:
+    // locktime/sequence were parsed+returned but absent from display.
+    tx.locktime === 0 ? 'Locktime: 0 (no timelock; valid immediately)'
+      : `Locktime: ${tx.locktime} (${tx.locktime < 500_000_000
+        ? 'not valid before block height ' + tx.locktime
+        : 'not valid before ' + new Date(tx.locktime * 1000).toISOString()})`,
+    ...inputs.map((i, n) => `Input ${n + 1} sequence: 0x${i.sequence.toString(16).padStart(8, '0')}${
+      i.sequence === 0xffffffff ? ' (final; locktime disabled)'
+      : i.sequence <= 0xfffffffd ? ' (replace-by-fee signalled)' : ''}`),
   ]);
   return Object.freeze({
     ok: true, chainId, psbtHash, renderHash, txVersion: tx.version, locktime: tx.locktime,

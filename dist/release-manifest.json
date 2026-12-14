@@ -16,13 +16,13 @@
     },
     {
       "path": "background.js",
-      "bytes": 8639,
-      "sha256": "baeba330d6cce2e29e11b57d14911bacebeba878e43245d91059a4c875491e3c"
+      "bytes": 8855,
+      "sha256": "3755777a524213b4de23ecda8eded6521f01a50a34de4deee5ed6c232dbd876f"
     },
     {
       "path": "content-bridge.js",
-      "bytes": 5250,
-      "sha256": "81e64a5bb588264f85e49b1b5fde66b1252d4f645aefb49b984cf7731608cb61"
+      "bytes": 5863,
+      "sha256": "9a05993671dcc01000cd8fda89ae0a03d50992a384783e8d1d66dc1984fa5841"
     },
     {
       "path": "core/src/bytes.js",
@@ -41,8 +41,8 @@
     },
     {
       "path": "inpage.js",
-      "bytes": 6059,
-      "sha256": "717d7db20618b6cf15174ccc1948412bb892d1a978b9371820834834a0bec269"
+      "bytes": 7072,
+      "sha256": "9760c18ea56a8b9ac22598eee812dcefe0eef5bcd828c6a605b5d28ab7517665"
     },
     {
       "path": "manifest.json",
@@ -81,18 +81,18 @@
     },
     {
       "path": "src/psbt-packet.js",
-      "bytes": 3018,
-      "sha256": "7587f4e72602a3209a3f36d8c2255aecaa54a818c3de64f14d5b4611f3f0c34b"
+      "bytes": 3102,
+      "sha256": "2c2c9c613838a1b4aa7805f42667683d8b26ec1cc97743ef1eb8ed47edb8dca3"
     },
     {
       "path": "src/vault.js",
-      "bytes": 5615,
-      "sha256": "889797f531828022abaacb875fe1c236b44e29f449125af66ada72da91d8e2ae"
+      "bytes": 5952,
+      "sha256": "319cedd4beda9a3d1757af78de541e0322e175158ee7c0cf325942446c684bea"
     }
   ],
   "zip": {
     "file": "katordinals-wallet-extension.zip",
-    "bytes": 74261,
-    "sha256": "7f1232dac6a766843933f4c8097f69038be11e57f1f5616860554f8443428cc2"
+    "bytes": 76524,
+    "sha256": "f0e069b5312c375627e83ebef55df1929cdc91968b632dd2feeced81c0a38544"
   }
 }
