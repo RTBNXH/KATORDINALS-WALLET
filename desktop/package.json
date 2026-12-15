@@ -1,6 +1,6 @@
 {
   "name": "katordinals-wallet-desktop",
-  "version": "0.4.1",
+  "version": "0.4.3",
   "private": true,
   "description": "KATORDINALS WALLET desktop (Tauri) — pre-audit testnet/regtest, NO REAL FUNDS",
   "scripts": {

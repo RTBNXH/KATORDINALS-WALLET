@@ -28,3 +28,21 @@ desktop yet — DeWayn's machine is the proof.
   Windows yet — DeWayn's machine is proof.
 - Balance display: 0.00000000 KAT testnet starting balance, gateway
   not connected note; no amount beyond zero claimed.
+
+## v0.4.3 Windows DLL bundle fix (2026-12-15)
+- Bug: bare v0.4.2 .exe failed "WebView2Loader.dll was not found" —
+  exe imports WebView2Loader.dll, DLL was not shipped beside it.
+- Fix: ship zip, never bare exe. katordinals-wallet-0.4.3-windows.zip
+  (4,784,086 B, SHA-256
+  88dbad10d85458653119003afa7fbc2d984a8b38d8ef724fdf5e04a25e432769)
+  contains folder with exe + WebView2Loader.dll + README.txt.
+  - exe 12,863,488 B SHA-256
+    e6217394b2a3ff4ad6684ec28704b83fa7cb969063bae8e30e3999c85da3c694
+  - WebView2Loader.dll (x64, from webview2-com-sys build output)
+    160,880 B SHA-256
+    86545b66cdb0603bc26b626fb9ad610cb6e71f28d468f5ea66df23b03dda96d5
+- Verified: PE32+ x86-64 exe imports WebView2Loader.dll (objdump);
+  DLL PE32+ x86-64 present in zip listing. Unsigned, SmartScreen
+  warns, WebView2 Runtime still required. Not run on real Windows
+  yet — DeWayn's machine is proof. Unzip whole folder, keep exe+dll
+  together.

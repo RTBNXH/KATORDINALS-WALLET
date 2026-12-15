@@ -1,6 +1,6 @@
 [package]
 name = "katordinals-wallet"
-version = "0.4.2"
+version = "0.4.3"
 description = "KATORDINALS WALLET desktop — pre-audit testnet/regtest, NO REAL FUNDS"
 edition = "2021"
 
