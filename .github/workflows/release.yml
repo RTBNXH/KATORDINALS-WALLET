@@ -1,0 +1,131 @@
+# KATORDINALS WALLET release pipeline.
+# Tag v* (or manual dispatch) -> verify -> build exact binaries ->
+# strict artifact verification -> publish GitHub pre-release.
+# Unsigned, pre-audit, testnet/regtest only. NO REAL FUNDS.
+# NOTE: this file must be committed by a human with workflow scope;
+# the Muse GitHub App cannot push .github/workflows/ (403).
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # Never leak runner paths into binaries.
+  RUSTFLAGS: "--remap-path-prefix=/home/runner=/build --remap-path-prefix=C:\\Users\\runneradmin=/build"
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "20" }
+      - name: Pre-commit verification (secrets, RPC isolation, static sinks)
+        run: node tools/release-verify.mjs --source
+      - name: Test suite
+        run: npm test
+
+  build-extension:
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "20" }
+      - name: Package browser extension
+        run: |
+          node tools/package-extension.mjs
+          V=$(node -p "require('./extension/manifest.json').version")
+          mkdir -p out
+          cp dist/katordinals-wallet-extension.zip "out/katordinals-wallet-extension-v$V.zip"
+      - uses: actions/upload-artifact@v4
+        with: { name: extension, path: out/ }
+
+  build-desktop-windows:
+    needs: verify
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "20" }
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build desktop exe (Tauri, stripped, path-remapped)
+        shell: bash
+        run: |
+          node tools/build-shell-www.mjs
+          cd desktop/src-tauri && cargo build --release
+      - name: Package zip (exe + WebView2Loader.dll + README, never bare exe)
+        shell: bash
+        run: |
+          V=$(node -p "require('./desktop/package.json').version")
+          STAGE="out/katordinals-wallet-$V-windows"
+          mkdir -p "$STAGE"
+          cp desktop/src-tauri/target/release/katordinals-wallet.exe \
+             "$STAGE/katordinals-wallet-$V-windows-x86_64.exe"
+          DLL=$(find desktop/src-tauri/target/release -maxdepth 2 -name WebView2Loader.dll | head -1)
+          test -n "$DLL" || { echo "WebView2Loader.dll missing"; exit 1; }
+          cp "$DLL" "$STAGE/WebView2Loader.dll"
+          printf '%s\n' "KATORDINALS WALLET desktop — pre-audit, testnet/regtest only, NO REAL FUNDS." \
+            "Unsigned: SmartScreen will warn (More info -> Run anyway)." \
+            "Keep exe + WebView2Loader.dll together. Requires WebView2 Runtime." \
+            "Never share your recovery words." > "$STAGE/README.txt"
+          cd out && 7z a "katordinals-wallet-$V-windows.zip" "katordinals-wallet-$V-windows" >/dev/null
+          rm -rf "katordinals-wallet-$V-windows"
+      - uses: actions/upload-artifact@v4
+        with: { name: desktop-windows, path: out/ }
+
+  build-android:
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "20" }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - name: Install Android SDK 35
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-35" "build-tools;35.0.0" >/dev/null
+      - name: Build debug APK (pre-audit; release signing is a later, audited step)
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          tools/build-android-apk.sh
+          mkdir -p out && cp android/dist/katordinals-wallet-*-debug.apk out/
+      - uses: actions/upload-artifact@v4
+        with: { name: android, path: out/ }
+
+  publish:
+    needs: [build-extension, build-desktop-windows, build-android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "20" }
+      - uses: actions/download-artifact@v4
+        with: { path: release, merge-multiple: true }
+      - name: Strict artifact verification + checksums (fail = no publish)
+        run: node tools/release-verify.mjs --artifacts release --write-manifest release
+      - name: Publish GitHub pre-release (unsigned, pre-audit)
+        uses: softprops/action-gh-release@v2
+        with:
+          prerelease: true
+          generate_release_notes: true
+          body: |
+            KATORDINALS WALLET — pre-audit, testnet/regtest only, NO REAL FUNDS.
+            Unsigned builds (SmartScreen / unknown-source warnings expected).
+            Windows: unzip whole folder, keep exe + WebView2Loader.dll together.
+            Verify every file against SHA256SUMS.txt before running.
+            Never share your recovery words — nobody from RTBNXH will ask.
+          files: |
+            release/*.zip
+            release/*.apk
+            release/SHA256SUMS.txt
+            release/release-manifest.json
