@@ -1,5 +1,22 @@
 # KATORDINALS WALLET
 
+## Platforms — start here
+
+Plain-language guides for each version of the wallet:
+
+- [browser-extension/](browser-extension/README.md) — the working
+  wallet today (code in `extension/`, zip in `dist/`). Testnet/regtest,
+  pre-audit, no real funds.
+- [desktop/](desktop/README.md) — planned desktop app (Windows first),
+  not built yet.
+- [android/](android/README.md) — planned Android app, not built yet.
+- [ios/](ios/README.md), [macos/](macos/README.md),
+  [linux/](linux/README.md) — future placeholders only; nothing is
+  being built for these right now.
+
+One wallet on every device: the same recovery words open the same
+wallet everywhere. Seeds/vaults never sync between devices.
+
 ## Latest — newest first
 
 - **2026-12-14 — Extension v0.4.0: wallet setup redesign + window.cat provider:** UniSat-style KAT onboarding for new/returning users (BIP39 create/verify/import, coin type 3001, kat1/tkat/bcrt Taproot, legacy 64-hex restore preserved, emblem icons); full provider API (requestAccounts, silent getAccounts, disconnect, getNetwork, UNKNOWN getBalance, accountsChanged/networkChanged), CONNECT + PSBT approval screens, signMessage locked, send unavailable until gateway. Sandbox 24/24. See docs/WALLET-DAPP-CONNECTION-2026-12-14.md. Pre-audit testnet/regtest only, no real funds.
