@@ -46,3 +46,13 @@ desktop yet — DeWayn's machine is the proof.
   warns, WebView2 Runtime still required. Not run on real Windows
   yet — DeWayn's machine is proof. Unzip whole folder, keep exe+dll
   together.
+
+## v0.4.3 verified rebuild (2026-12-15)
+- Release-pipeline verification caught build-machine home paths in
+  the first v0.4.3 exe strings. Rebuilt path-remapped from neutral
+  staging; zero /home/ strings, strict verify PASS (secrets, debug
+  symbols/state, node-RPC isolation).
+- katordinals-wallet-0.4.3-windows.zip 4,782,877 B SHA-256
+  d4d2d0b788777dd13c3c9a2d3b8e6ebfdb9f54f12e18e5fd4203c8e3406b889e
+- exe SHA-256 59492839ca705c0136c5e524f0c777726c9dfbdb0a041418bb3d07b6cbf0f1db
+- Supersedes the 88dbad10... zip above. Unsigned, pre-audit.

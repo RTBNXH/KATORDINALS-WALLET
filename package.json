@@ -5,7 +5,9 @@
   "scripts": {
     "test": "node tests/run.mjs && node tests/adversarial.mjs && node tests/core-hal-walletconnect.mjs && node tools/node-broadcast-simulation.mjs && node tests/portal-integration.mjs && node tests/webhid-bridge.mjs && node tests/handshake.mjs && node tests/psbt-barrier.mjs && node tests/psbt-webhid-stress.mjs && node tests/walletconnect-transport.mjs && node tests/keystore-unlock.mjs && node tests/final-audit.mjs && node tests/rc-super-stress.mjs && node tests/faucet.mjs && node tests/utxo-swaps.mjs && node tests/sovereign-siege.mjs && node tests/extension-package.mjs && node tests/sandbox-verify.mjs",
     "package": "node tools/package-extension.mjs",
-    "sandbox": "node tools/sandbox-verify.mjs"
+    "sandbox": "node tools/sandbox-verify.mjs",
+    "release:verify": "node tools/release-verify.mjs",
+    "release": "sh tools/release.sh"
   },
   "type": "module",
   "version": "0.4.2"

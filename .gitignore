@@ -1,0 +1,27 @@
+# Release binaries are published as GitHub Release assets, never committed.
+release/
+dist/
+desktop/dist/
+android/dist/
+*.exe
+*.apk
+*.zip
+*.dll
+# Secrets / signing material / sensitive state — never in the tree.
+.env
+.env.*
+*.keystore
+*.jks
+*.p12
+*.pfx
+*.pem
+*.key
+id_rsa*
+# Debug symbols / build output.
+*.pdb
+*.map
+*.dSYM/
+node_modules/
+target/
+android/android/app/build/
+android/native-shell/build/
