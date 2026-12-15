@@ -1,0 +1,8 @@
+node_modules/
+android/app/build/
+android/build/
+android/.gradle/
+android/local.properties
+native-shell/debug.keystore
+native-shell/build/
+dist/*.apk

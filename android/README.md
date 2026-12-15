@@ -2,10 +2,13 @@
 
 This folder is for the wallet as an app on an Android phone.
 
-**Status: planned, not built yet.** There is no app to download here
-today. The browser extension (see `../browser-extension/`) is the
-working wallet right now. This folder holds the plan so the phone app
-can be built later without changing how the wallet works.
+**Status: first debug APK built 2026-12-14** (`dist/katordinals-wallet-0.4.0-debug.apk`,
+debug-signed, min Android 8 / API 26, no internet permission).
+Pre-audit testnet/regtest only — not a Play Store release.
+Capacitor project is in `android/`; the shipped APK was hand-built
+with aapt2/d8/apksigner (`../tools/build-android-apk.sh`) because the
+Gradle daemon socket is blocked on the build VM. Checksums in
+`dist/SHA256SUMS.txt` + `RELEASE-MANIFEST.md`.
 
 **Please read this first:** like every version of this wallet, the
 Android app will be for testing only (testnet and regtest) until the

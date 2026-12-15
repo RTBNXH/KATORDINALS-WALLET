@@ -3,10 +3,12 @@
 This folder is for the wallet as a regular program on your computer —
 the kind you install and open from your desktop, no browser needed.
 
-**Status: planned, not built yet.** There is nothing to download here
-today. The browser extension (see `../browser-extension/`) is the
-working wallet right now. This folder holds the plan so the desktop
-app can be built later without changing how the wallet works.
+**Status: first build done 2026-12-14 (Linux binary; Windows .exe
+cross-compile attempted).** Unsigned, pre-audit testnet/regtest only.
+Binaries live in `dist/` locally and attach to a GitHub Release;
+`dist/SHA256SUMS.txt` + `RELEASE-MANIFEST.md` are the checksum record.
+The browser extension (see `../browser-extension/`) remains the
+working wallet.
 
 **Please read this first:** like every version of this wallet, the
 desktop app will be for testing only (testnet and regtest) until the

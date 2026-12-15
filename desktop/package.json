@@ -1,0 +1,12 @@
+{
+  "name": "katordinals-wallet-desktop",
+  "version": "0.4.0",
+  "private": true,
+  "description": "KATORDINALS WALLET desktop (Tauri) — pre-audit testnet/regtest, NO REAL FUNDS",
+  "scripts": {
+    "build:www": "node ../tools/build-shell-www.mjs",
+    "tauri": "tauri",
+    "build": "npm run build:www && tauri build"
+  },
+  "devDependencies": { "@tauri-apps/cli": "^2" }
+}

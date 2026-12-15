@@ -1,0 +1,7 @@
+{
+  "appId": "xyz.rtbnxh.katordinals.wallet",
+  "appName": "KATORDINALS WALLET",
+  "webDir": "www",
+  "android": { "allowMixedContent": false },
+  "server": { "androidScheme": "https" }
+}

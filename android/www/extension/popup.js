@@ -1,0 +1,257 @@
+// KATORDINALS popup: real BIP39/BIP86 KAT setup + dashboard/settings.
+// Secrets exist only in this extension page during setup/view, or in the
+// background vault. Nothing secret is logged or sent to a web page.
+import { generateMnemonic, validateMnemonic, normalizeMnemonic, katAddressesForMnemonic, parseKatPath } from './src/kat-core.js';
+const $=(id)=>document.getElementById(id);
+const send=(msg)=>new Promise((resolve)=>chrome.runtime.sendMessage(msg,(r)=>resolve(chrome.runtime.lastError?{ok:false,error:'UNAUTHORIZED'}:r)));
+let state=null, screen='welcome', currentRequestId=null, currentConsentId=null;
+let draftPhrase='', verifyPositions=[], selectedNetwork='katTest', importMode='phrase', discoveryStart=0;
+const trunc=(a)=>a&&a.length>18?a.slice(0,10)+'…'+a.slice(-6):(a||'UNKNOWN');
+function setStatus(t){$('status').textContent=t;}
+function show(name){
+  screen=name;
+  for(const s of ['welcome','unlock','create','import','dashboard','settings']) $('screen-'+s).hidden=s!==name;
+  $('bottom-nav').hidden=!(state?.unlocked&&['dashboard','settings'].includes(name));
+  document.querySelectorAll('[data-nav]').forEach(b=>b.classList.toggle('on',b.dataset.nav===name));
+}
+function passwordScore(p){
+  let score=0; if(p.length>=12)score++; if(p.length>=16)score++;
+  if(/[a-z]/.test(p)&&/[A-Z]/.test(p))score++; if(/\d/.test(p))score++; if(/[^A-Za-z0-9]/.test(p))score++;
+  return score;
+}
+function renderStrength(){
+  const p=$('create-pass').value,score=passwordScore(p);
+  $('strength-bar').style.width=(score*20)+'%';
+  $('strength-bar').style.background=score<2?'#ef4444':score<4?'#f59e0b':'#10b981';
+  $('strength-text').textContent=p.length<12?'Use at least 12 characters.':score<3?'Okay — longer and more varied is stronger.':'Strong local password.';
+}
+function validPassword(pass,confirm,ack){
+  if(pass.length<12){setStatus('Password needs 12+ characters.');return false;}
+  if(pass!==confirm){setStatus('Passwords do not match.');return false;}
+  if(!ack){setStatus('Confirm you understand the password is local-only.');return false;}
+  return true;
+}
+function phraseGrid(el,phrase){
+  el.replaceChildren(...phrase.split(' ').map((w,i)=>{
+    const s=document.createElement('span');const b=document.createElement('b');b.textContent=(i+1)+'.';
+    s.append(b,document.createTextNode(w));return s;
+  }));
+}
+async function renderAddressOptions(){
+  const addrs=await katAddressesForMnemonic(draftPhrase,{account:0});
+  const labels={katTest:'Taproot Testnet — recommended for testing',katRegtest:'Taproot Regtest — local development',katMain:'Taproot Mainnet — address display only'};
+  $('address-options').replaceChildren(...Object.entries(addrs).map(([id,v])=>{
+    const b=document.createElement('button');b.type='button';b.className='option'+(id===selectedNetwork?' selected':'');
+    const title=document.createElement('b');title.textContent=labels[id];
+    const addr=document.createElement('span');addr.className='mono';addr.textContent=v.address+' · '+v.path;
+    b.append(title,addr);b.onclick=()=>{selectedNetwork=id;renderAddressOptions();};return b;
+  }));
+}
+function createStep(n){
+  $('create-step-label').textContent=`Create · Step ${n} of 5`;
+  for(let i=1;i<=5;i++) $('create-step-'+i).hidden=i!==n;
+}
+function renderDashboard(){
+  const w=state?.wallet; if(!w)return;
+  $('account-pill').textContent=`Wallet 1 / Account ${(w.account??0)+1}${w.kind==='legacy-recovery-code'?' · Legacy':''}`;
+  $('network-pill').value=w.network; $('settings-network').value=w.network;
+  $('settings-account').value=String(Math.min(w.account??0,2));
+  const addr=w.addresses?.[w.network]||'UNKNOWN';
+  $('dash-address').textContent=trunc(addr); $('receive-full').textContent=addr;
+  $('settings-address').textContent=addr+' · '+(w.path||'');
+}
+function renderSignBreakdown(b){
+  const box=$('sign-breakdown');box.replaceChildren();
+  const warn=$('sign-warning');warn.hidden=true;warn.textContent='';
+  if(!b)return;
+  const div=document.createElement('div');div.className='breakdown';
+  const line=(label,text)=>{const l=document.createElement('p');l.className='label';l.textContent=label;
+    const v=document.createElement('p');v.className='mono';v.textContent=text;div.append(l,v);};
+  line('Chain',String(b.chainId));
+  line('You send',b.outputs.map(o=>o.amountSat+' sat → '+o.address).join('\n'));
+  line('Inputs',b.inputs.length+' UTXO(s) totalling '+b.inSumSat+' sat');
+  line('Network fee',b.feeSat+' sat');
+  box.append(div);
+  if(b.protectedInputCount>0){
+    warn.hidden=false;
+    warn.textContent='WARNING: '+b.protectedInputCount+' inscribed/locked UTXO(s) are included as inputs. Signing spends the collectible UTXO — reject unless you mean to move it.';
+  }
+}
+async function refresh(){
+  const r=await send({type:'KAT_UI_STATE'});
+  if(!r?.ok){setStatus('Locked. UNAUTHORIZED.');return;}
+  state=r.result;
+  $('create-replace-row').hidden=!state.hasWallet;
+  $('import-replace-row').hidden=!state.hasWallet;
+  if(state.unlocked){
+    setStatus('Unlocked. Auto-locks in 5 minutes. Balance UNKNOWN — no gateway connected.');
+    renderDashboard();
+    if(['welcome','unlock','create','import'].includes(screen)) show('dashboard');
+  }else if(screen==='dashboard'||screen==='settings'){
+    show(state.hasWallet?'unlock':'welcome');
+    setStatus(state.hasWallet?'Locked. Enter password to unlock.':'No wallet yet. Create or import one.');
+  }else if(screen==='welcome'||screen==='unlock'){
+    show(state.hasWallet?'unlock':'welcome');
+    setStatus(state.hasWallet?'Locked. Enter password to unlock.':'No wallet yet. Create or import one.');
+  }
+  const consent=state.pendingConsents?.[0];
+  if(consent){currentConsentId=consent.consentId;
+    $('perm-origin').textContent=String(consent.prompt.origin);
+    try{$('perm-host').textContent=new URL(consent.prompt.origin).hostname;}catch{$('perm-host').textContent=String(consent.prompt.origin);}
+    $('perm-chains').textContent=consent.prompt.chains.join(', ');$('perm-warning').textContent=String(consent.prompt.warning);
+    $('permission').hidden=false;}
+  else{currentConsentId=null;$('permission').hidden=true;}
+  const sign=state.pendingSigns?.[0];
+  if(sign){currentRequestId=sign.requestId;
+    $('sign-origin').textContent=String(sign.origin);
+    $('summary').textContent='Origin: '+sign.origin+'\n'+sign.summary;
+    renderSignBreakdown(sign.breakdown);
+    $('prompt').hidden=false;}
+  else{currentRequestId=null;$('prompt').hidden=true;}
+}
+$('welcome-create').onclick=()=>{show('create');createStep(1);};
+$('welcome-import').onclick=()=>show('import');
+$('unlock-import').onclick=()=>show('import');
+document.querySelectorAll('.back-home').forEach(b=>b.onclick=()=>show(state?.hasWallet?'unlock':'welcome'));
+$('create-pass').addEventListener('input',renderStrength);
+$('create-next-1').onclick=async()=>{
+  if(!validPassword($('create-pass').value,$('create-pass2').value,$('create-local-ack').checked))return;
+  draftPhrase=await generateMnemonic();
+  phraseGrid($('phrase-grid'),draftPhrase);$('phrase-grid').classList.add('blurred');$('phrase-reveal').textContent='Reveal';
+  createStep(2);setStatus('Save the 12 words offline before continuing.');
+};
+$('phrase-reveal').onclick=()=>{
+  const hidden=$('phrase-grid').classList.toggle('blurred');
+  $('phrase-reveal').textContent=hidden?'Reveal':'Hide';
+};
+$('phrase-copy').onclick=async()=>{try{await navigator.clipboard.writeText(draftPhrase);setStatus('Phrase copied. Paste it only into your offline backup.');}catch{setStatus('Copy failed — write the words down.');}};
+$('create-next-2').onclick=()=>{
+  const picks=new Set();while(picks.size<3)picks.add(Math.floor(Math.random()*12));
+  verifyPositions=[...picks].sort((a,b)=>a-b);
+  $('verify-prompt').textContent='Enter words '+verifyPositions.map(i=>'#'+(i+1)).join(', ')+' from your backup.';
+  $('verify-inputs').replaceChildren(...verifyPositions.map(i=>{
+    const label=document.createElement('label');label.textContent='Word #'+(i+1);
+    const input=document.createElement('input');input.className='verify-word';input.autocomplete='off';input.spellcheck=false;
+    label.append(input);return label;
+  }));
+  createStep(3);
+};
+$('create-next-3').onclick=async()=>{
+  const words=draftPhrase.split(' ');
+  const answers=[...document.querySelectorAll('.verify-word')].map(i=>i.value.trim().toLowerCase());
+  if(!verifyPositions.every((pos,i)=>answers[i]===words[pos])){setStatus('Those words do not match. Check your written backup.');return;}
+  await renderAddressOptions();createStep(4);
+};
+$('create-next-4').onclick=()=>createStep(5);
+$('create-finish').onclick=async()=>{
+  if(![...document.querySelectorAll('.safety')].every(x=>x.checked)){setStatus('Complete every safety acknowledgement.');return;}
+  if(state?.hasWallet&&!$('create-replace').checked){setStatus('Confirm replacement of the existing wallet.');return;}
+  setStatus('Creating encrypted vault…');
+  const r=await send({type:'KAT_UI_CREATE',passphrase:$('create-pass').value,mnemonic:draftPhrase,
+    account:0,network:selectedNetwork,replaceExisting:!!state?.hasWallet});
+  draftPhrase='';$('phrase-grid').replaceChildren();$('create-pass').value='';$('create-pass2').value='';
+  if(!r?.ok){setStatus('Create failed closed: '+(r?.error||'UNAUTHORIZED'));return;}
+  setStatus('Wallet created.');await refresh();show('dashboard');
+};
+function setImportMode(mode){
+  importMode=mode;
+  for(const m of ['phrase','key','legacy']){
+    $('import-'+m+'-pane').hidden=m!==mode;
+    $('import-tab-'+m).classList.toggle('on',m===mode);
+  }
+}
+$('import-tab-phrase').onclick=()=>setImportMode('phrase');
+$('import-tab-key').onclick=()=>setImportMode('key');
+$('import-tab-legacy').onclick=()=>setImportMode('legacy');
+$('import-preset').onchange=()=>{
+  if($('import-preset').value==='kat')$('import-path').value="m/86'/3001'/0'/0/0";
+};
+async function renderDiscovery(){
+  const phrase=normalizeMnemonic($('import-phrase').value);
+  if(!(await validateMnemonic(phrase))){setStatus('Enter a valid 12 or 24-word recovery phrase.');return;}
+  let parsed;try{parsed=parseKatPath($('import-path').value);}catch(e){setStatus(e.message);return;}
+  const network=$('import-network').value;
+  const rows=[];
+  for(let i=0;i<3;i++){
+    const account=discoveryStart+i;
+    const path=`m/86'/3001'/${account}'/${parsed.change}/${parsed.index}`;
+    const addrs=await katAddressesForMnemonic(phrase,{passphrase:$('import-bip39-pass').value,account,path});
+    const div=document.createElement('div');div.className='option';
+    const b=document.createElement('b');b.textContent='Account '+(account+1)+' · Balance UNKNOWN';
+    const s=document.createElement('span');s.className='mono';s.textContent=addrs[network].address+' · '+path;
+    const choose=document.createElement('button');choose.className='secondary';choose.textContent='Use Account '+(account+1);
+    choose.onclick=()=>{$('import-path').value=path;setStatus('Selected Account '+(account+1)+'.');renderDiscovery();};
+    div.append(b,s,choose);rows.push(div);
+  }
+  $('discovery').replaceChildren(...rows);$('import-scan-more').hidden=false;
+  setStatus('Account previews derived locally. Balances UNKNOWN without a gateway.');
+}
+$('import-discover').onclick=()=>{discoveryStart=0;renderDiscovery();};
+$('import-scan-more').onclick=()=>{discoveryStart+=3;renderDiscovery();};
+$('import-finish').onclick=async()=>{
+  if(!validPassword($('import-pass').value,$('import-pass2').value,$('import-local-ack').checked))return;
+  if(state?.hasWallet&&!$('import-replace').checked){setStatus('Confirm replacement of the existing wallet.');return;}
+  let r;
+  if(importMode==='legacy'){
+    r=await send({type:'KAT_UI_RESTORE',passphrase:$('import-pass').value,recoveryCode:$('legacy-code').value,replaceExisting:!!state?.hasWallet});
+  }else if(importMode==='key'){
+    setStatus('Private-key import is unavailable until audit.');return;
+  }else{
+    const phrase=normalizeMnemonic($('import-phrase').value);
+    if(!(await validateMnemonic(phrase))){setStatus('Enter a valid 12 or 24-word recovery phrase.');return;}
+    let parsed;try{parsed=parseKatPath($('import-path').value);}catch(e){setStatus(e.message);return;}
+    r=await send({type:'KAT_UI_IMPORT',passphrase:$('import-pass').value,mnemonic:phrase,
+      bip39Passphrase:$('import-bip39-pass').value,account:parsed.account,path:parsed.path,
+      network:$('import-network').value,replaceExisting:!!state?.hasWallet});
+  }
+  $('import-phrase').value='';$('import-bip39-pass').value='';$('legacy-code').value='';
+  $('import-pass').value='';$('import-pass2').value='';
+  if(!r?.ok){setStatus('Import failed closed: '+(r?.error||'UNAUTHORIZED'));return;}
+  setStatus('Wallet imported.');await refresh();show('dashboard');
+};
+$('unlock').onclick=async()=>{
+  const r=await send({type:'KAT_UI_UNLOCK',passphrase:$('unlock-pass').value});
+  $('unlock-pass').value='';
+  if(!r?.ok){setStatus('Unlock failed closed.');return;}
+  await refresh();show('dashboard');
+};
+$('unlock-pass').addEventListener('keydown',e=>{if(e.key==='Enter')$('unlock').click();});
+async function applyPrefs(network,account){
+  const r=await send({type:'KAT_UI_SET_PREFS',network,account});
+  if(!r?.ok){setStatus('Network/account switch failed closed: '+(r?.error||'UNAUTHORIZED'));await refresh();return;}
+  setStatus('Network/account updated. dApp sessions were revoked for the switch.');
+  await refresh();renderDashboard();
+}
+$('network-pill').onchange=()=>applyPrefs($('network-pill').value,state?.wallet?.account??0);
+$('account-pill').onclick=()=>show('settings');
+$('settings-apply').onclick=()=>applyPrefs($('settings-network').value,Number($('settings-account').value));
+$('copy-address').onclick=async()=>{
+  const addr=state?.wallet?.addresses?.[state.wallet.network];
+  try{await navigator.clipboard.writeText(addr);setStatus('Address copied.');}catch{setStatus('Copy failed — open Receive and copy the full address.');}
+};
+$('dash-address').onclick=()=>{$('receive-full').hidden=false;};
+$('quick-receive').onclick=()=>{$('receive-full').hidden=false;setStatus('Receive address shown. Check the network before sharing it.');};
+document.querySelectorAll('.asset-tab').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('.asset-tab').forEach(x=>x.classList.toggle('on',x===b));
+  $('asset-panel').textContent=b.dataset.tab==='tokens'
+    ?'KAT balance UNKNOWN until a read-only gateway is connected.'
+    :b.dataset.tab==='collectibles'
+    ?'Collectibles UNKNOWN until a KATORDINALS indexer is connected. Protected UTXOs are never spent as plain KAT.'
+    :'Activity UNKNOWN until a read-only gateway is connected.';
+});
+document.querySelectorAll('[data-nav]').forEach(b=>b.onclick=()=>show(b.dataset.nav));
+$('view-phrase').onclick=async()=>{
+  const r=await send({type:'KAT_UI_VIEW_PHRASE',passphrase:$('view-pass').value});
+  $('view-pass').value='';
+  if(!r?.ok){setStatus('Phrase view failed closed.');return;}
+  const out=$('view-phrase-out');out.hidden=false;
+  if(r.result.kind==='bip39')phraseGrid(out,r.result.mnemonic);
+  else out.textContent='Legacy recovery code: '+r.result.recoveryCode;
+  setStatus('Recovery material shown in the extension only. Hide it when done.');
+};
+$('lock').onclick=async()=>{await send({type:'KAT_LOCK'});$('view-phrase-out').replaceChildren();$('view-phrase-out').hidden=true;await refresh();};
+$('approve').onclick=async()=>{if(currentRequestId)await send({type:'KAT_CONFIRM_FROM_UI',requestId:currentRequestId,userApproved:true});refresh();};
+$('reject').onclick=async()=>{if(currentRequestId)await send({type:'KAT_CONFIRM_FROM_UI',requestId:currentRequestId,userApproved:false});refresh();};
+$('perm-approve').onclick=async()=>{if(currentConsentId)await send({type:'KAT_CONSENT_FROM_UI',consentId:currentConsentId,userApproved:true});refresh();};
+$('perm-reject').onclick=async()=>{if(currentConsentId)await send({type:'KAT_CONSENT_FROM_UI',consentId:currentConsentId,userApproved:false});refresh();};
+refresh();setInterval(refresh,1500);
