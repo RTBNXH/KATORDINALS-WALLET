@@ -69,6 +69,29 @@ function lockAll() {
 // Content scripts may read chrome.storage.session (bridge session
 // resume); the session id stays in the isolated world, never the page.
 try { chrome.storage.session?.setAccessLevel?.({ accessLevel: 'TRUSTED_AND_UNTRUSTED_CONTEXTS' }); } catch { /* resume degrades to manual connect */ }
+// Approval window: MV3 action popups cannot be opened programmatically
+// reliably (chrome.action.openPopup is Chrome 127+ and needs a user
+// gesture context), so consent/unlock/sign approvals open popup.html in
+// a focused chrome.windows popup. Without this the pending consent sat
+// invisible until the user happened to click the toolbar icon (live bug
+// 2026-12-14). One window, reused+focused; closing it never approves.
+let approvalWindowId = null;
+try { chrome.windows?.onRemoved?.addListener((id) => { if (id === approvalWindowId) approvalWindowId = null; }); } catch { /* dedupe degrades */ }
+async function openApprovalWindow(reason) {
+  const url = chrome.runtime.getURL('popup.html?approval=' + encodeURIComponent(reason || 'connect'));
+  try {
+    if (approvalWindowId !== null && chrome.windows?.update) {
+      await chrome.windows.update(approvalWindowId, { focused: true });
+      return true;
+    }
+  } catch { approvalWindowId = null; }
+  try {
+    const win = await chrome.windows.create({ url, type: 'popup', width: 420, height: 680, focused: true });
+    approvalWindowId = win && Number.isInteger(win.id) ? win.id : null;
+    return true;
+  } catch { /* fall through to action popup */ }
+  try { await chrome.action?.openPopup?.(); return true; } catch { return false; }
+}
 // Signer identity is the real derived KAT Taproot address for BIP39
 // vaults. PSBT signature bytes remain simulated/audit-gated in this
 // pre-audit test build; kat_signPsbt is still the only signing path.
@@ -165,22 +188,33 @@ async function createLegacyForCompatibility({ passphrase, replaceExisting }) {
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   (async () => {
     try {
-      const fromExtensionUi = sender.id === chrome.runtime.id && !sender.tab;
+      // Extension UI = our own extension page (toolbar popup OR approval
+      // window, which DOES carry sender.tab). Content scripts report the
+      // page URL, so the extension-origin URL check is the real gate.
+      const fromExtensionUi = sender.id === chrome.runtime.id
+        && typeof sender.url === 'string'
+        && sender.url.startsWith(chrome.runtime.getURL(''));
       const senderOrigin = sender.origin || (sender.url ? new URL(sender.url).origin : null);
       let topOrigin;
       try { topOrigin = sender.tab?.url ? new URL(sender.tab.url).origin : undefined; } catch { topOrigin = 'invalid'; }
       const embedded = sender.frameId !== 0;
 
       if (msg && msg.type === 'KAT_HANDSHAKE_BEGIN') {
-        return sendResponse(handshake.beginHandshake({
+        const begin = handshake.beginHandshake({
           claimedOrigin: msg.claimedOrigin, senderOrigin,
           chains: msg.chains, embedded, sessionKeyHex: msg.sessionKeyHex,
-          tabId: sender.tab?.id }));
+          tabId: sender.tab?.id });
+        // Locked vault: pop the unlock window now; the bridge retries
+        // BEGIN while the user unlocks, then consent shows in-window.
+        if (begin && begin.state === 'LOCKED' && !embedded) await openApprovalWindow('unlock');
+        return sendResponse(begin);
       }
       if (msg && msg.type === 'KAT_HANDSHAKE_ANSWER') {
-        return sendResponse(await handshake.answerChallenge({
+        const answer = await handshake.answerChallenge({
           challengeId: msg.challengeId,
-          proofHex: msg.proofHex, senderOrigin, psbt: msg.psbt }));
+          proofHex: msg.proofHex, senderOrigin, psbt: msg.psbt });
+        if (answer && answer.state === 'PENDING_USER_CONSENT') await openApprovalWindow('connect');
+        return sendResponse(answer);
       }
       if (msg && msg.type === 'KAT_SESSION_RESUME') {
         if (fromExtensionUi || embedded) return sendResponse(UNAUTHORIZED_STATE);
@@ -305,6 +339,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       const result = await vault.handlePageMessage(
         { id: msg.id, method: msg.method, params: msg.params },
         { origin: senderOrigin, topOrigin, frameId: sender.frameId, embedded });
+      if (result && result.result && result.result.status === 'PENDING_USER_CONFIRMATION') {
+        await openApprovalWindow('sign');
+      }
       sendResponse(result);
     } catch {
       sendResponse(UNAUTHORIZED_STATE);

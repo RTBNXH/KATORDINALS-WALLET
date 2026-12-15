@@ -24,6 +24,13 @@ for (const target of ["desktop/www", "android/www"]) {
   html = html.replace('<script src="../platform-shim.js"></script>','');
   html = html.replace(/<script[^>]*popup\.js[^>]*><\/script>/,
     '<script src="../platform-shim.js"></script>$&');
+  if (target === "desktop/www") {
+    // Desktop expanded view: layout-only stylesheet, same DOM/vault.
+    cpSync(root+"desktop/expanded.css", out+"/extension/expanded.css");
+    html = html.replace('<link rel="stylesheet" href="popup.css">',
+      '<link rel="stylesheet" href="popup.css">' +
+      '<link rel="stylesheet" href="expanded.css">');
+  }
   writeFileSync(out+"/extension/popup.html", html);
   writeFileSync(out+"/index.html",
     '<!doctype html><meta charset="utf-8"><title>KATORDINALS WALLET</title>' +

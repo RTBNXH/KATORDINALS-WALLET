@@ -252,6 +252,13 @@ $('view-phrase').onclick=async()=>{
 $('lock').onclick=async()=>{await send({type:'KAT_LOCK'});$('view-phrase-out').replaceChildren();$('view-phrase-out').hidden=true;await refresh();};
 $('approve').onclick=async()=>{if(currentRequestId)await send({type:'KAT_CONFIRM_FROM_UI',requestId:currentRequestId,userApproved:true});refresh();};
 $('reject').onclick=async()=>{if(currentRequestId)await send({type:'KAT_CONFIRM_FROM_UI',requestId:currentRequestId,userApproved:false});refresh();};
-$('perm-approve').onclick=async()=>{if(currentConsentId)await send({type:'KAT_CONSENT_FROM_UI',consentId:currentConsentId,userApproved:true});refresh();};
-$('perm-reject').onclick=async()=>{if(currentConsentId)await send({type:'KAT_CONSENT_FROM_UI',consentId:currentConsentId,userApproved:false});refresh();};
+const approvalMode=typeof location!=='undefined'?new URLSearchParams(location.search).get('approval'):null;
+async function decideConsent(approved){
+  if(currentConsentId)await send({type:'KAT_CONSENT_FROM_UI',consentId:currentConsentId,userApproved:approved});
+  await refresh();
+  // Approval window: decision made, close so the portal pill is visible.
+  if(approvalMode&&!state?.pendingConsents?.length)setTimeout(()=>window.close(),600);
+}
+$('perm-approve').onclick=()=>decideConsent(true);
+$('perm-reject').onclick=()=>decideConsent(false);
 refresh();setInterval(refresh,1500);

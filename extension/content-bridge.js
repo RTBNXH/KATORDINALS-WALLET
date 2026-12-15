@@ -73,10 +73,18 @@
     // Ephemeral bridge key generated in the isolated world and registered
     // with the background at BEGIN (chrome.runtime channel only, never
     // page-visible); the ANSWER carries only the proof.
-    const keyBytes = crypto.getRandomValues(new Uint8Array(32));
-    const begin = await send({ type: 'KAT_HANDSHAKE_BEGIN',
-      claimedOrigin: window.location.origin, chains,
-      sessionKeyHex: hex(keyBytes) });
+    // LOCKED: background opened the unlock window; retry BEGIN for up to
+    // ~100s so unlock -> consent happens in one flow, no second click.
+    let keyBytes, begin;
+    const unlockDeadline = Date.now() + 100000;
+    for (;;) {
+      keyBytes = crypto.getRandomValues(new Uint8Array(32));
+      begin = await send({ type: 'KAT_HANDSHAKE_BEGIN',
+        claimedOrigin: window.location.origin, chains,
+        sessionKeyHex: hex(keyBytes) });
+      if (!begin || begin.state !== 'LOCKED' || Date.now() >= unlockDeadline) break;
+      await new Promise((r) => setTimeout(r, 1000));
+    }
     if (!begin || begin.state !== 'CHALLENGE') return begin; // LOCKED / UNAUTHORIZED
     const key = await crypto.subtle.importKey('raw', keyBytes,
       { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);

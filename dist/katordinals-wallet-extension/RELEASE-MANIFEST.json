@@ -1,6 +1,6 @@
 {
   "name": "katordinals-wallet-extension",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "manifestVersion": 3,
   "network": "testnet/regtest only",
   "realFunds": false,
@@ -16,13 +16,13 @@
     },
     {
       "path": "background.js",
-      "bytes": 16450,
-      "sha256": "4862e4e988ca6913e24f078dd324d05ad4875c33f43c02f574d6dbee28126866"
+      "bytes": 18597,
+      "sha256": "51f25272700544163d4e8cafb0f4a079dc015286e4822d26e03296eb1c86860a"
     },
     {
       "path": "content-bridge.js",
-      "bytes": 8147,
-      "sha256": "a413e31dd2cc8866b34d6641d666e353c21f76292b3fd91158f3f13c01f5d886"
+      "bytes": 8521,
+      "sha256": "4d89910c4b386c255e11e1cd5a66ade69da44d41a10ab5326eef4fe09b825b81"
     },
     {
       "path": "core/src/bytes.js",
@@ -67,7 +67,7 @@
     {
       "path": "manifest.json",
       "bytes": 1437,
-      "sha256": "18dc0e1a5759783a1a13f1b0d3db1cdeeeaf8bfd261ec0412c865e914f11dfb8"
+      "sha256": "58596b45ee6518431a2ebbcee6861743f298a4970dc3aa51f601667ddf140873"
     },
     {
       "path": "popup.css",
@@ -81,8 +81,8 @@
     },
     {
       "path": "popup.js",
-      "bytes": 15978,
-      "sha256": "29e1aa2f7ac8a08199d675387b264db301784d1a1d86d4ae77bbba3a670005c1"
+      "bytes": 16213,
+      "sha256": "9e33f505a37caa05726efdd88db59fd123e3cedc6da553f53a023ab909350425"
     },
     {
       "path": "src/handshake.js",

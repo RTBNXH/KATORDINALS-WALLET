@@ -44,7 +44,11 @@ export async function runSandboxVerification() {
     if (!bgListener) return cb(undefined);
     bgListener(structuredClone(msg), sender, (r) => cb(structuredClone(r)));
   };
+  const approvalWindows=[];
   const chromeFor = (sender) => ({
+    windows: { create: async (opts) => { approvalWindows.push(opts); return { id: 99 }; },
+      update: async () => ({}), onRemoved: { addListener: () => {} } },
+    action: { openPopup: async () => {} },
     runtime: {
       id: EXT_ID, lastError: null,
       getURL: (p) => `chrome-extension://${EXT_ID}/${p}`,
@@ -160,7 +164,7 @@ export async function runSandboxVerification() {
     createElement:()=>new El(),
     querySelectorAll:(sel)=>sel==='[data-nav]'?navEls:sel==='.verify-word'?[]:[],
   };
-  globalThis.chrome=chromeFor({id:EXT_ID});
+  globalThis.chrome=chromeFor({id:EXT_ID,url:`chrome-extension://${EXT_ID}/popup.html?approval=connect`,tab:{id:99,url:`chrome-extension://${EXT_ID}/popup.html`}});
   const realSetInterval=setInterval;
   globalThis.setInterval=(fn)=>{popupTick=fn;return 1;};
   await import(pathToFileURL(join(pkg,'popup.js')).href+'?sandbox='+Date.now());
@@ -187,6 +191,8 @@ export async function runSandboxVerification() {
   const connectP = windows.page.cat.requestAccounts(['kat:regtest']);
   await until(() => { popupTick(); return els.permission.hidden === false; },
     'consent prompt in popup');
+  check('approval window opened by background on consent',
+    approvalWindows.some(w=>String(w.url).includes('popup.html?approval=connect')&&w.type==='popup'));
   check('consent prompt shows exact origin + chains + checklist',
     els['perm-origin'].textContent === ORIGIN
     && els['perm-host'].textContent === '8ie8ieengine.xyz'
