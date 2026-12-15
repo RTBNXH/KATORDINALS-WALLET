@@ -84,7 +84,7 @@ async function refresh(){
   $('create-replace-row').hidden=!state.hasWallet;
   $('import-replace-row').hidden=!state.hasWallet;
   if(state.unlocked){
-    setStatus('Unlocked. Auto-locks in 5 minutes. Balance UNKNOWN — no gateway connected.');
+    setStatus('Unlocked. Auto-locks in 5 minutes. Balance 0.00000000 KAT testnet (starting balance — gateway not connected).');
     renderDashboard();
     if(['welcome','unlock','create','import'].includes(screen)) show('dashboard');
   }else if(screen==='dashboard'||screen==='settings'){
@@ -177,14 +177,14 @@ async function renderDiscovery(){
     const path=`m/86'/3001'/${account}'/${parsed.change}/${parsed.index}`;
     const addrs=await katAddressesForMnemonic(phrase,{passphrase:$('import-bip39-pass').value,account,path});
     const div=document.createElement('div');div.className='option';
-    const b=document.createElement('b');b.textContent='Account '+(account+1)+' · Balance UNKNOWN';
+    const b=document.createElement('b');b.textContent='Account '+(account+1)+' · 0.00000000 KAT testnet';
     const s=document.createElement('span');s.className='mono';s.textContent=addrs[network].address+' · '+path;
     const choose=document.createElement('button');choose.className='secondary';choose.textContent='Use Account '+(account+1);
     choose.onclick=()=>{$('import-path').value=path;setStatus('Selected Account '+(account+1)+'.');renderDiscovery();};
     div.append(b,s,choose);rows.push(div);
   }
   $('discovery').replaceChildren(...rows);$('import-scan-more').hidden=false;
-  setStatus('Account previews derived locally. Balances UNKNOWN without a gateway.');
+  setStatus('Account previews derived locally. Starting balance 0.00000000 KAT testnet without a gateway.');
 }
 $('import-discover').onclick=()=>{discoveryStart=0;renderDiscovery();};
 $('import-scan-more').onclick=()=>{discoveryStart+=3;renderDiscovery();};
@@ -234,7 +234,7 @@ $('quick-receive').onclick=()=>{$('receive-full').hidden=false;setStatus('Receiv
 document.querySelectorAll('.asset-tab').forEach(b=>b.onclick=()=>{
   document.querySelectorAll('.asset-tab').forEach(x=>x.classList.toggle('on',x===b));
   $('asset-panel').textContent=b.dataset.tab==='tokens'
-    ?'KAT balance UNKNOWN until a read-only gateway is connected.'
+    ?'0.00000000 KAT testnet starting balance — gateway not connected, no amount beyond zero claimed.'
     :b.dataset.tab==='collectibles'
     ?'Collectibles UNKNOWN until a KATORDINALS indexer is connected. Protected UTXOs are never spent as plain KAT.'
     :'Activity UNKNOWN until a read-only gateway is connected.';

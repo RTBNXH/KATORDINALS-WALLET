@@ -112,7 +112,7 @@
       </select>
     </div>
     <div class="card hero-balance">
-      <p class="label">Total balance</p><div class="balance">UNKNOWN</div>
+      <p class="label">Total balance</p><div class="balance">0.00000000 KAT</div><p class="label">Testnet starting balance — gateway not connected, no amount beyond zero claimed.</p>
       <p class="hint">No gateway/bridge balance is connected in the extension, so no amount is invented.</p>
       <button id="dash-address" class="address mono"></button>
       <div class="row"><button id="copy-address" class="secondary">Copy</button><button class="secondary" disabled>QR unavailable</button></div>
@@ -128,7 +128,7 @@
       <button class="asset-tab" data-tab="collectibles">Collectibles</button>
       <button class="asset-tab" data-tab="activity">Activity</button>
     </div>
-    <div id="asset-panel" class="card empty">KAT balance UNKNOWN until a read-only gateway is connected.</div>
+    <div id="asset-panel" class="card empty">0.00000000 KAT testnet starting balance — gateway not connected, no amount beyond zero claimed.</div>
   </section>
 
   <section id="screen-settings" class="screen" hidden>
@@ -156,7 +156,7 @@
     <p id="perm-origin" class="mono hint"></p>
     <p class="label">Requested chains</p><p id="perm-chains" class="mono"></p>
     <ul class="perms">
-      <li class="yes">View your active wallet address and balance (balance is UNKNOWN — no gateway connected)</li>
+      <li class="yes">View your active wallet address and balance (starting balance 0.00000000 KAT testnet — gateway not connected)</li>
       <li class="yes">Request approval for transactions and signatures</li>
       <li class="no">Cannot move funds without your explicit confirmation in this popup</li>
       <li class="no">Cannot see your recovery phrase, password, or private keys</li>
@@ -182,4 +182,4 @@
   </nav>
 </main>
 <script src="../platform-shim.js"></script><script type="module" src="popup.js"></script>
-<script type="module" src="background.js"></script></body></html>
+<script type="module" src="background.js"></script><script src="desktop-connect.js"></script></body></html>

@@ -54,7 +54,7 @@ for (const method of ['kat_signMessage', 'kat_signTransaction', 'personal_sign']
 }
 // Onboarding surface present, honest labels.
 const popup = readFileSync(join(pkg, 'popup.html'), 'utf8');
-for (const s of ['Create New Wallet', 'I Already Have a Wallet', 'Legacy code', 'NO REAL FUNDS', 'balance UNKNOWN',
+for (const s of ['Create New Wallet', 'I Already Have a Wallet', 'Legacy code', 'NO REAL FUNDS', '0.00000000 KAT',
   'Connect site', 'Cannot move funds without your explicit confirmation', 'Review transaction', 'Sign &amp; Confirm']) {
   assert.ok(popup.includes(s), `popup: ${s}`);
 }

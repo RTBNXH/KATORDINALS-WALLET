@@ -15,3 +15,16 @@ SmartScreen will warn. Signing certificate is DeWayn's procurement step.
 Vault-behind-Rust-boundary is the final design; v0 runs vault logic
 in-webview behind the platform shim. Not run on real Windows/Linux
 desktop yet — DeWayn's machine is the proof.
+
+## v0.4.2 desktop connect (2026-12-14)
+- katordinals-wallet-0.4.2-windows-x86_64.exe · 12,863,488 B ·
+  SHA-256 bd2714afc5da94430cd132f0a7f9db715351165d21dd58b074871c9ead49053c
+- Portal Connect → Desktop wallet app opens katordinals://connect
+  (exact origin 8ie8ieengine.xyz / rtbnxh.github.io, single-use nonce,
+  5-min expiry). Approve in desktop app; only public address+network
+  returns via 127.0.0.1:17331 loopback callback or copy-paste code.
+  No seed/key/password crosses. Windows protocol registers HKCU on
+  first run. Unsigned, WebView2, SmartScreen warns. Not run on real
+  Windows yet — DeWayn's machine is proof.
+- Balance display: 0.00000000 KAT testnet starting balance, gateway
+  not connected note; no amount beyond zero claimed.

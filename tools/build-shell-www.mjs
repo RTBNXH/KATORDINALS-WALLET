@@ -27,6 +27,8 @@ for (const target of ["desktop/www", "android/www"]) {
   if (target === "desktop/www") {
     // Desktop expanded view: layout-only stylesheet, same DOM/vault.
     cpSync(root+"desktop/expanded.css", out+"/extension/expanded.css");
+    cpSync(root+"desktop/desktop-connect.js", out+"/extension/desktop-connect.js");
+    html = html.replace("</body>", '<script src="desktop-connect.js"></script></body>');
     html = html.replace('<link rel="stylesheet" href="popup.css">',
       '<link rel="stylesheet" href="popup.css">' +
       '<link rel="stylesheet" href="expanded.css">');
