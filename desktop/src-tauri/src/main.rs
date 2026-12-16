@@ -240,6 +240,20 @@ fn reject_connect(state: tauri::State<'_, std::sync::Arc<ConnectState>>) {
     if let Ok(mut g) = state.pending.lock() { *g = None; }
 }
 
+/// Disconnect-from-site for desktop-connect mode: pending request and
+/// the approved loopback result die, so the portal can neither fetch
+/// the callback nor reuse the session. Reconnect needs a fresh
+/// deep link + approval in this app.
+fn clear_connect(state: &ConnectState) {
+    if let Ok(mut g) = state.pending.lock() { *g = None; }
+    if let Ok(mut g) = state.result.lock() { *g = None; }
+}
+
+#[tauri::command]
+fn disconnect_connect(state: tauri::State<'_, std::sync::Arc<ConnectState>>) {
+    clear_connect(&state);
+}
+
 /// Windows: register katordinals:// for the current user (HKCU, no admin).
 #[cfg(windows)]
 fn register_protocol() {
@@ -278,7 +292,8 @@ fn main() {
     tauri::Builder::default()
         .manage(state)
         .invoke_handler(tauri::generate_handler![
-            shell_info, get_pending_connect, approve_connect, reject_connect
+            shell_info, get_pending_connect, approve_connect, reject_connect,
+            disconnect_connect
         ])
         .run(tauri::generate_context!())
         .expect("error while running KATORDINALS WALLET");
@@ -315,6 +330,19 @@ mod tests {
         assert!(parse_connect_link(&link("https://8ie8ieengine.xyz", &n, "kat:mainnet", 1_100_000), 1_000_000).is_err());
         let extra = format!("{}&seed=abc", link("https://8ie8ieengine.xyz", &n, "kat:testnet", 1_100_000));
         assert!(parse_connect_link(&extra, 1_000_000).is_err());
+    }
+    #[test]
+    fn disconnect_clears_pending_and_result() {
+        let state = ConnectState::default();
+        *state.pending.lock().unwrap() = Some(PendingConnect {
+            origin: "https://8ie8ieengine.xyz".into(), nonce: "a".repeat(32),
+            chain: "kat:testnet".into(), exp: 9_999_999,
+        });
+        *state.result.lock().unwrap() =
+            Some(serde_json::json!({"origin": "https://8ie8ieengine.xyz"}));
+        clear_connect(&state);
+        assert!(state.pending.lock().unwrap().is_none());
+        assert!(state.result.lock().unwrap().is_none());
     }
     #[test]
     fn account_validation() {

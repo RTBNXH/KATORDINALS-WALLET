@@ -324,6 +324,79 @@ export async function runSandboxVerification() {
     (await windows.page.cat.getAccounts()).length === 0
     && windows.page.__katordinalsState.authorized === false);
 
+  // --- lifecycle: auto-lock setting, connected sites, queue, disconnect-all ---
+  const setAuto = await ui({ type: 'KAT_UI_SET_AUTOLOCK', autoLockMinutes: 5 });
+  check('auto-lock setting persists (5) and rejects bad values',
+    setAuto.ok === true && setAuto.result.autoLockMinutes === 5
+    && (await ui({ type: 'KAT_UI_SET_AUTOLOCK', autoLockMinutes: 7 })).ok === false
+    && (await ui({ type: 'KAT_UI_STATE' })).result.autoLockMinutes === 5);
+  await ui({ type: 'KAT_UI_SET_AUTOLOCK', autoLockMinutes: 15 });
+  const lifecycleConnect = windows.page.cat.requestAccounts(['kat:regtest']);
+  await until(() => { popupTick(); return els.permission.hidden === false; },
+    'lifecycle consent prompt');
+  els['perm-approve'].click();
+  await lifecycleConnect;
+  const stateWithSite = await ui({ type: 'KAT_UI_STATE' });
+  check('connected site persisted separately from session',
+    stateWithSite.result.connectedSites.some((x) => x.origin === ORIGIN)
+    && stateWithSite.result.route === 'dashboard'
+    && !JSON.stringify(stateWithSite.result).includes('sessionId'));
+  // Lock, then connect queues with a pending badge on Unlock.
+  els.lock.click();
+  await until(() => els.status.textContent.startsWith('Locked'), 'lifecycle locked');
+  const queuedConnect = windows.page.cat.requestAccounts(['kat:regtest']);
+  await until(() => { popupTick(); return els['pending-badge'].hidden === false; },
+    'pending badge on unlock screen');
+  check('queued connect shows 1 Pending Request badge while locked',
+    els['pending-badge'].textContent.includes('1 Pending Request')
+    && els['screen-unlock'].hidden === false);
+  els['unlock-pass'].value = 'sandbox-passphrase-1';
+  els.unlock.click();
+  await until(() => { popupTick(); return els.permission.hidden === false; },
+    'unlock routes queued connect to consent approval');
+  els['perm-approve'].click();
+  check('queued connect completes after unlock + consent',
+    (await queuedConnect)[0].startsWith('bcrt1p'));
+  // Lock again; a PSBT from the previously-consented site queues.
+  els.lock.click();
+  await until(() => windows.page.__katordinalsState.state === 'LOCKED',
+    'page LOCKED before queued psbt');
+  const packet3 = { version: 1, chainId: 'kat-regtest',
+    inputs: [{ txid: 'c'.repeat(64), vout: 0, amountSat: 30000 }],
+    outputs: [{ address: 'kat1testsandboxdest000000', amountSat: 29500 }],
+    feeSat: 500, nonce: 'sandbox-nonce-0003', expiresAt: Date.now() + 60000 };
+  const queuedSign = windows.page.cat.signPsbt({ packet: packet3 });
+  await until(() => { popupTick(); return els['pending-badge'].hidden === false; },
+    'pending badge for queued psbt');
+  check('queued PSBT shows pending badge, not signed while locked',
+    els['pending-badge'].textContent.includes('1 Pending Request')
+    && els['pending-badge'].textContent.includes('psbt'));
+  els['unlock-pass'].value = 'sandbox-passphrase-1';
+  els.unlock.click();
+  await until(() => { popupTick(); return els.prompt.hidden === false; },
+    'unlock routes queued PSBT to sign approval');
+  check('queued PSBT approval shows origin + amount',
+    els.summary.textContent.includes('29500')
+    && els['sign-origin'].textContent === ORIGIN);
+  els.approve.click();
+  const queuedResult = await queuedSign;
+  check('queued PSBT signature delivered to dApp after unlock + approve',
+    typeof queuedResult.signature === 'string'
+    && queuedResult.signature.startsWith('SIMULATED-'));
+  // Disconnect All Sites from Settings revokes session + persisted list.
+  const finalConnect = windows.page.cat.requestAccounts(['kat:regtest']);
+  await until(() => { popupTick(); return els.permission.hidden === false; },
+    'final consent prompt');
+  els['perm-approve'].click();
+  await finalConnect;
+  els['disconnect-all'].click();
+  await until(() => els.status.textContent.includes('All sites disconnected'),
+    'disconnect all status');
+  check('disconnect-all revokes session and clears connected sites',
+    (await windows.page.cat.getAccounts()).length === 0
+    && (await ui({ type: 'KAT_UI_STATE' })).result.connectedSites.length === 0
+    && (await ui({ type: 'KAT_UI_STATE' })).result.unlocked === true);
+
   return { ok: true, mode: 'vm-dom-stub (headless Chromium BLOCKED on this machine)',
     checks, passed: checks.filter((c) => c.pass).length };
 }

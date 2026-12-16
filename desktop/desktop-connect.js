@@ -57,7 +57,13 @@
       if (!account || !currentNetwork()) { el("dc-status").textContent = "MAINNET_REJECTED — unlock a KAT Testnet (tkat1) wallet first."; return; }
       try {
         var r = await invoke("approve_connect", { account: account, network: currentNetwork() });
-        el("dc-status").textContent = "Approved — portal should connect automatically. Keep this app open a few seconds.";
+        // Record as a connected site so Settings lists it and
+        // Disconnect there revokes it (incl. this desktop session).
+        try {
+          chrome.runtime.sendMessage({ type: "KAT_UI_RECORD_DESKTOP_SITE",
+            origin: p.origin, chains: [p.chain] }, function () {});
+        } catch (e) { /* list is best-effort; portal disconnect still clears */ }
+        el("dc-status").textContent = "Approved — portal should connect automatically. Keep this app open a few seconds. Disconnect anytime in Settings > Connected sites.";
         el("dc-code-wrap").hidden = false;
         el("dc-code").value = r.code;
         el("dc-approve").disabled = true;

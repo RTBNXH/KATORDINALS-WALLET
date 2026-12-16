@@ -92,16 +92,36 @@ export class HandshakeAuthority {
     this.#sessions.clear(); this.#challenges.clear(); this.#pendingConsent.clear(); this.#decided.clear();
     return LOCKED_STATE;
   }
-  revoke(origin) {
-    const o = normalizeOrigin(origin);
+  // Disconnect All Sites: every session/challenge/consent dies, but the
+  // vault itself stays unlocked (unlike lockAll). Sites must reconnect
+  // with fresh consent; the persisted connected-sites list is cleared
+  // by the background alongside this.
+  disconnectAll() {
+    const origins = [...new Set([...this.#sessions.values()].map((s) => s.origin))];
+    this.#sessions.clear(); this.#challenges.clear();
+    this.#pendingConsent.clear(); this.#decided.clear();
+    return Object.freeze({ state: 'DISCONNECTED', authorized: false,
+      origins: Object.freeze(origins) });
+  }
+  // Revoking an origin kills its sessions AND any in-flight handshake
+  // for it: a consent/challenge/decided result created before the
+  // disconnect must never mint a session after it. Works locked too
+  // (revocation never requires unlock); reconnect needs fresh consent.
+  #revokeOrigin(o) {
     for (const [id, s] of this.#sessions) if (s.origin === o) this.#sessions.delete(id);
+    for (const [id, c] of this.#challenges) if (c.origin === o) this.#challenges.delete(id);
+    for (const [id, p] of this.#pendingConsent) if (p.origin === o) this.#pendingConsent.delete(id);
+    for (const [id, d] of this.#decided) if (d.origin === o) this.#decided.delete(id);
+  }
+  revoke(origin) {
+    this.#revokeOrigin(normalizeOrigin(origin));
     return UNAUTHORIZED_STATE;
   }
   // disconnect(): revoke exactly this session (origin must match).
   revokeSession(sessionId, senderOrigin) {
     const s = this.#sessions.get(sessionId);
     if (!s || normalizeOrigin(senderOrigin) !== s.origin) return UNAUTHORIZED_STATE;
-    this.#sessions.delete(sessionId);
+    this.#revokeOrigin(s.origin);
     return Object.freeze({ state: 'DISCONNECTED', authorized: false, origin: s.origin });
   }
   // Auto-reconnect after page reload: same session, new tab binding.

@@ -20,3 +20,5 @@ label{display:block;color:#a3a3a3;font-size:13px;margin:12px 0}input,textarea,se
 #bottom-nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:#141414;border-top:1px solid #2a2a2a;padding:8px 10px}#bottom-nav button{margin:0;background:transparent;border:0;color:#a3a3a3}#bottom-nav button.on{color:#f59e0b}
 details{margin:12px 0}summary{cursor:pointer;color:#f59e0b;font-weight:700}
 .badge.ok{color:#10b981;border-color:#065f46}.perms{list-style:none;padding:0;margin:10px 0}.perms li{padding:7px 0 7px 26px;position:relative;color:#d4d4d4;font-size:13px;line-height:1.45}.perms li.yes:before{content:'✓';position:absolute;left:2px;color:#10b981;font-weight:800}.perms li.no:before{content:'✗';position:absolute;left:2px;color:#ef4444;font-weight:800}.breakdown{background:#0f0f0f;border:1px solid #2a2a2a;border-radius:10px;padding:10px 12px;margin:8px 0}.breakdown .label{margin-top:6px}.breakdown p{margin:3px 0;font-size:13px}
+#lock-now{width:auto;min-height:36px;padding:7px 12px;margin:0}
+#pending-badge{border:1px solid #7c4a03;border-radius:10px;padding:10px 12px}

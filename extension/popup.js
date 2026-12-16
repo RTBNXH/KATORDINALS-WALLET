@@ -2,6 +2,7 @@
 // Secrets exist only in this extension page during setup/view, or in the
 // background vault. Nothing secret is logged or sent to a web page.
 import { generateMnemonic, validateMnemonic, normalizeMnemonic, katAddressesForMnemonic, parseKatPath } from './src/kat-core.js';
+import { bootRoute } from './src/vault-lifecycle.js';
 const $=(id)=>document.getElementById(id);
 const send=(msg)=>new Promise((resolve)=>chrome.runtime.sendMessage(msg,(r)=>resolve(chrome.runtime.lastError?{ok:false,error:'UNAUTHORIZED'}:r)));
 let state=null, screen='welcome', currentRequestId=null, currentConsentId=null;
@@ -78,21 +79,80 @@ function renderSignBreakdown(b){
     warn.textContent='WARNING: '+b.protectedInputCount+' inscribed/locked UTXO(s) are included as inputs. Signing spends the collectible UTXO — reject unless you mean to move it.';
   }
 }
+let connectedSitesJson='';
+// Desktop shell: also clear the Rust desktop-connect session
+// (pending + loopback result) so disconnect kills that mode too.
+async function clearDesktopConnect(){
+  try{await window.__TAURI__?.core?.invoke('disconnect_connect');}catch{/* extension: no Tauri */}
+}
+async function disconnectSite(origin){
+  const r=await send({type:'KAT_UI_DISCONNECT_SITE',origin});
+  await clearDesktopConnect();
+  connectedSitesJson='';await refresh();
+  setStatus(r?.ok?`Disconnected ${origin}. It must reconnect with your approval.`:'Disconnect failed closed.');
+}
+async function disconnectAllSites(){
+  const r=await send({type:'KAT_UI_DISCONNECT_ALL'});
+  await clearDesktopConnect();
+  connectedSitesJson='';await refresh();
+  setStatus(r?.ok?'All sites disconnected. They must reconnect with your approval.':'Disconnect failed closed.');
+}
+function renderSitesInto(box,sites){
+  if(!box)return;
+  if(!sites.length){const p=document.createElement('p');p.className='hint';
+    p.textContent='No sites connected. Sites you approve appear here and stay listed while locked; disconnecting revokes them.';
+    box.replaceChildren(p);return;}
+  box.replaceChildren(...sites.map(site=>{
+    const div=document.createElement('div');div.className='option';
+    const b=document.createElement('b');b.textContent=site.origin;
+    const span=document.createElement('span');
+    span.textContent=(site.chains||[]).join(', ')+(site.lastConnectedAt?' · last connected '+new Date(site.lastConnectedAt).toLocaleString():'');
+    const btn=document.createElement('button');btn.className='secondary';btn.textContent='Disconnect';
+    btn.onclick=()=>disconnectSite(site.origin);
+    div.append(b,span,btn);return div;
+  }));
+}
+function renderConnectedSites(){
+  const sites=state?.connectedSites||[];
+  const json=JSON.stringify(sites);
+  if(json===connectedSitesJson)return;
+  connectedSitesJson=json;
+  renderSitesInto($('connected-sites'),sites);
+  renderSitesInto($('connected-sites-locked'),sites);
+}
+function renderSecurity(){
+  const sel=$('settings-autolock');
+  const val=String(state.autoLockMinutes??15);
+  if(document.activeElement!==sel)sel.value=val;
+  $('autolock-never-warning').hidden=sel.value!=='never';
+  $('autolock-status').textContent='Auto-lock: '+(state.autoLockLabel||val)
+    +(state.autoLockDeadline?' · locks at '+new Date(state.autoLockDeadline).toLocaleTimeString():'');
+  renderConnectedSites();
+}
 async function refresh(){
+  // Mount/poll queries sanitized public state only; the background
+  // validates the session timestamp first and locks if expired.
   const r=await send({type:'KAT_UI_STATE'});
   if(!r?.ok){setStatus('Locked. UNAUTHORIZED.');return;}
   state=r.result;
+  renderConnectedSites(); // locked too: revocation needs no unlock
   $('create-replace-row').hidden=!state.hasWallet;
   $('import-replace-row').hidden=!state.hasWallet;
+  $('lock-now').hidden=!state.unlocked;
+  const pending=state.pendingRequestCount||0;
+  $('pending-badge').hidden=!(pending>0&&!state.unlocked);
+  if(pending>0)$('pending-badge').textContent=pending+' Pending Request'+(pending===1?'':'s')
+    +' waiting — unlock to review: '+(state.pendingRequests||[]).map(x=>x.kind+' from '+x.origin).join('; ');
+  const route=state.route||bootRoute({hasVault:state.hasWallet,unlocked:state.unlocked});
   if(state.unlocked){
-    setStatus('Unlocked. Auto-locks in 5 minutes. Balance 0.00000000 KAT testnet (starting balance — gateway not connected).');
-    renderDashboard();
+    setStatus('Unlocked. Auto-lock: '+(state.autoLockLabel||'After 15 minutes idle')+'. Balance 0.00000000 KAT testnet (starting balance — gateway not connected).');
+    renderDashboard();renderSecurity();
     if(['welcome','unlock','create','import'].includes(screen)) show('dashboard');
   }else if(screen==='dashboard'||screen==='settings'){
-    show(state.hasWallet?'unlock':'welcome');
+    show(route==='onboarding'?'welcome':'unlock');
     setStatus(state.hasWallet?'Locked. Enter password to unlock.':'No wallet yet. Create or import one.');
   }else if(screen==='welcome'||screen==='unlock'){
-    show(state.hasWallet?'unlock':'welcome');
+    show(route==='onboarding'?'welcome':'unlock');
     setStatus(state.hasWallet?'Locked. Enter password to unlock.':'No wallet yet. Create or import one.');
   }
   const consent=state.pendingConsents?.[0];
@@ -250,7 +310,40 @@ $('view-phrase').onclick=async()=>{
   else out.textContent='Legacy recovery code: '+r.result.recoveryCode;
   setStatus('Recovery material shown in the extension only. Hide it when done.');
 };
-$('lock').onclick=async()=>{await send({type:'KAT_LOCK'});$('view-phrase-out').replaceChildren();$('view-phrase-out').hidden=true;await refresh();};
+async function lockNow(){await send({type:'KAT_LOCK'});$('view-phrase-out').replaceChildren();$('view-phrase-out').hidden=true;connectedSitesJson='';await refresh();}
+$('lock').onclick=lockNow;
+$('lock-now').onclick=lockNow;
+$('settings-autolock').onchange=async()=>{
+  const raw=$('settings-autolock').value;
+  $('autolock-never-warning').hidden=raw!=='never';
+  const r=await send({type:'KAT_UI_SET_AUTOLOCK',autoLockMinutes:raw==='never'?'never':Number(raw)});
+  if(!r?.ok){setStatus('Auto-lock change failed closed: '+(r?.error||'UNAUTHORIZED'));}
+  await refresh();
+  if(r?.ok)setStatus('Auto-lock set: '+r.result.autoLockLabel+'.');
+};
+$('disconnect-all').onclick=disconnectAllSites;
+$('disconnect-all-locked').onclick=disconnectAllSites;
+// Real UI activity extends the session; the background debounces
+// touches to one per 5s. State polls above deliberately do not touch.
+let lastTouchSent=0;
+function noteActivity(){
+  const now=Date.now();
+  if(!state?.unlocked||now-lastTouchSent<5000)return;
+  lastTouchSent=now;send({type:'KAT_UI_TOUCH'});
+}
+if(typeof document.addEventListener==='function'){
+  document.addEventListener('pointerdown',noteActivity);
+  document.addEventListener('keydown',noteActivity);
+  document.addEventListener('visibilitychange',async()=>{
+    if(document.hidden){
+      // Shell (no chrome.alarms): 0 = lock when the window hides/closes.
+      // Extension: the popup port disconnect below handles close.
+      if(state?.unlocked&&state.autoLockMinutes===0&&!(typeof chrome!=='undefined'&&chrome.alarms))await lockNow();
+    }else await refresh(); // revalidate timestamp on return
+  });
+}
+// Popup port: background locks on last-window close when auto-lock=0.
+try{if(typeof chrome!=='undefined'&&chrome.runtime&&typeof chrome.runtime.connect==='function')chrome.runtime.connect({name:'kat-ui'});}catch{}
 $('approve').onclick=async()=>{if(currentRequestId)await send({type:'KAT_CONFIRM_FROM_UI',requestId:currentRequestId,userApproved:true});refresh();};
 $('reject').onclick=async()=>{if(currentRequestId)await send({type:'KAT_CONFIRM_FROM_UI',requestId:currentRequestId,userApproved:false});refresh();};
 const approvalMode=typeof location!=='undefined'?new URLSearchParams(location.search).get('approval'):null;

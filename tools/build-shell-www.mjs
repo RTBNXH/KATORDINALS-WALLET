@@ -41,17 +41,35 @@ for (const target of ["desktop/www", "android/www"]) {
 // types from this same page are dispatched; no provider injection.
 (function(){
   const listeners=[];
-  const store={
-    async get(key){ const o={}; const keys=Array.isArray(key)?key:[key];
-      for(const k of keys){ const v=localStorage.getItem("kat:"+k);
-        if(v!==null) o[k]=JSON.parse(v); } return o; },
-    async set(obj){ for(const [k,v] of Object.entries(obj))
-      localStorage.setItem("kat:"+k, JSON.stringify(v)); },
-    async remove(key){ for(const k of (Array.isArray(key)?key:[key]))
-      localStorage.removeItem("kat:"+k); },
+  // Local vs session stores are SEPARATE namespaces: lockVault clears
+  // storage.session on every lock and must never wipe the vault blob
+  // in storage.local. Session data is memory-only in the shell.
+  const makeStore=(prefix,persist)=>{
+    const mem=new Map();
+    return {
+      async get(key){ const o={}; const keys=Array.isArray(key)?key:[key];
+        for(const k of keys){ const v=persist?localStorage.getItem(prefix+k)
+          :(mem.has(k)?mem.get(k):null);
+          if(v!==null&&v!==undefined) o[k]=JSON.parse(v); } return o; },
+      async set(obj){ for(const [k,v] of Object.entries(obj)){
+        if(persist) localStorage.setItem(prefix+k, JSON.stringify(v));
+        else mem.set(k, JSON.stringify(v)); } },
+      async remove(key){ for(const k of (Array.isArray(key)?key:[key])){
+        if(persist) localStorage.removeItem(prefix+k); else mem.delete(k); } },
+      async clear(){ if(persist){ for(const k of Object.keys(localStorage))
+          if(k.startsWith(prefix)) localStorage.removeItem(k); } else mem.clear(); },
+      async setAccessLevel(){},
+    };
   };
+  const store=makeStore("kat:",true);
+  const sessionStore=makeStore("kat-session:",false);
+  // No chrome.alarms / chrome.idle in the shell by design: auto-lock
+  // runs on the background 5s heartbeat + popup visibilitychange.
   window.chrome={
     runtime:{ id:"katordinals-shell", lastError:null,
+      getURL:(path)=>new URL(path,location.href).href,
+      connect:()=>({ name:"kat-ui", onDisconnect:{ addListener(){} },
+        onMessage:{ addListener(){} }, postMessage(){}, disconnect(){} }),
       onMessage:{ addListener(fn){ listeners.push(fn); } },
       sendMessage(msg, cb){
         const sender={ id:"katordinals-shell", url:location.href, frameId:0 };
@@ -60,7 +78,7 @@ for (const target of ["desktop/www", "android/www"]) {
         for(const fn of listeners) fn(msg, sender, sendResponse);
         setTimeout(()=>sendResponse({ok:false,error:"NO_HANDLER"}), 10000);
       } },
-    storage:{ local:store, session:store },
+    storage:{ local:store, session:sessionStore },
     tabs:{ sendMessage(){ return Promise.reject(new Error("no tabs in shell")); },
            query(){ return Promise.resolve([]); } },
   };

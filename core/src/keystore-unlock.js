@@ -123,7 +123,7 @@ export class KeystoreUnlock {
     if (this.#material) zeroize(this.#material); // replace, never accumulate
     this.#material = dec.material;
     this.#unlocked = true;
-    this.#expiresAt = this.#now() + this.#timeoutMs;
+    this.#expiresAt = this.#timeoutMs === null ? Infinity : this.#now() + this.#timeoutMs;
     this.#armTimer();
     return this.status();
   }
@@ -171,11 +171,32 @@ export class KeystoreUnlock {
     return Object.freeze({ ok: true, result });
   }
 
+  // Auto-lock setting applied by the background lifecycle controller.
+  // timeoutMs null = 'never'/close-based (no time expiry; manual/OS
+  // lock still zeroizes). Finite values are capped at 60 minutes, the
+  // largest selectable auto-lock. Re-arms from the last-activity stamp
+  // so a touch genuinely extends the session.
+  applyAutoLock(timeoutMs, lastActiveAt = this.#now()) {
+    if (timeoutMs !== null
+      && (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > 60 * 60_000)) {
+      return KEYSTORE_UNAUTHORIZED_STATE;
+    }
+    this.#timeoutMs = timeoutMs;
+    if (this.#unlocked) {
+      this.#expiresAt = timeoutMs === null ? Infinity : lastActiveAt + timeoutMs;
+      this.#armTimer();
+    }
+    return this.status();
+  }
+
   #armTimer() {
     if (this.#timer !== null) {
       try { this.#clearTimer(this.#timer); } catch { /* ignore */ }
+      this.#timer = null;
     }
-    this.#timer = this.#setTimer(() => { this.#timer = null; this.lock(); }, this.#timeoutMs);
+    if (this.#timeoutMs === null) return; // never/close-based: no timer
+    const delay = Math.max(0, this.#expiresAt - this.#now());
+    this.#timer = this.#setTimer(() => { this.#timer = null; this.lock(); }, delay);
     if (this.#timer && typeof this.#timer.unref === 'function') this.#timer.unref();
   }
 

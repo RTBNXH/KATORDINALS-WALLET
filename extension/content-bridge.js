@@ -51,12 +51,13 @@
     chrome.runtime.onMessage.addListener((msg) => {
       if (!msg || msg.type !== 'KAT_PROVIDER_EVENT') return;
       if (msg.origin !== window.location.origin) return;
-      if (msg.event === 'accountsChanged' && Array.isArray(msg.payload)
-        && msg.payload.length === 0) {
+      if ((msg.event === 'accountsChanged' && Array.isArray(msg.payload)
+        && msg.payload.length === 0) || msg.event === 'vaultLocked') {
         sessionId = null; storeSession(null);
       }
       window.postMessage({ __katordinalsEvent: true,
-        event: msg.event, payload: msg.payload }, window.location.origin);
+        event: msg.event, payload: msg.payload,
+        locked: msg.locked === true }, window.location.origin);
       if (msg.locked === true) {
         window.postMessage({ __katordinalsLockChanged: true }, window.location.origin);
       }
@@ -140,18 +141,35 @@
     let bytes = 0;
     try { bytes = JSON.stringify(data).length; } catch { return; }
     if (bytes > 16384) return;
-    if (!sessionId) { // provider not authorized: immutable fallback, no traces
+    if (!sessionId && data.method !== 'kat_signPsbt') {
+      // Provider not authorized: immutable fallback, no traces. Only a
+      // PSBT request may reach the background while locked, where it
+      // is validated and queued for unlock -> popup approval.
       window.postMessage({ __katordinalsResponse: true, id: data.id,
         response: { ok: false, error: 'UNAUTHORIZED' } }, window.location.origin);
       return;
     }
     chrome.runtime.sendMessage(
       { id: data.id, method: data.method, params: data.params, sessionId },
-      (response) => {
+      async (response) => {
         if (chrome.runtime.lastError || !response) {
           window.postMessage({ __katordinalsResponse: true, id: data.id,
             response: { ok: false, error: 'UNAUTHORIZED' } }, window.location.origin);
           return;
+        }
+        // Queued while locked: poll for the single-use decision
+        // (unlock -> approval screen -> sign/reject) like consent.
+        if (response.queued === true && typeof response.queueId === 'string') {
+          const deadline = Date.now() + 110000;
+          let decided = null;
+          while (Date.now() < deadline) {
+            await new Promise((r) => setTimeout(r, 700));
+            const polled = await send({ type: 'KAT_QUEUED_POLL', queueId: response.queueId });
+            if (polled && polled.state === 'PENDING') continue;
+            decided = polled; break;
+          }
+          response = decided && typeof decided.ok === 'boolean'
+            ? decided : { ok: false, error: 'VAULT_LOCKED' };
         }
         noteLock(response);
         if (data.method === 'kat_disconnect' && response.ok === true) {

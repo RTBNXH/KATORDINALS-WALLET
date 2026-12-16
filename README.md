@@ -19,6 +19,8 @@ wallet everywhere. Seeds/vaults never sync between devices.
 
 ## Latest — newest first
 
+- **2026-12-16 — vault lifecycle, auto-lock + disconnect:** timestamp-first boot, auto-lock selector 0/1/5/15/60/never (15 default), Lock Now, locked request queue unlock-then-approve, connected-sites per-site/Disconnect All incl. while locked, revocation kills in-flight consents. Tests: lifecycle 14/14, disconnect 9/9, sandbox 37/37. signMessage stays locked, no real funds.
+
 - **2026-12-14 — UTXO protection + atomic-swap mechanics (DoggyMarket-style, for KAT):** core/src/kat-utxo-swaps.js — cardinal/protected partitioning (inscribed UTXOs never selected for fees), inscription transfer, Runes two-step plan, SIGHASH_SINGLE|ANYONECANPAY listing/buy at 1.5% marketplace fee; tests/utxo-swaps.mjs 13/13. Signatures simulation/audit-gated, nothing broadcast. See docs/KAT-EMBEDDED-DRAWER-UTXO-SWAPS-2026-12-14.md.
 - **2026-12-14 — Extension v0.4.0: wallet setup redesign + window.cat provider:** UniSat-style KAT onboarding for new/returning users (BIP39 create/verify/import, coin type 3001, kat1/tkat/bcrt Taproot, legacy 64-hex restore preserved, emblem icons); full provider API (requestAccounts, silent getAccounts, disconnect, getNetwork, UNKNOWN getBalance, accountsChanged/networkChanged), CONNECT + PSBT approval screens, signMessage locked, send unavailable until gateway. Sandbox 24/24. See docs/WALLET-DAPP-CONNECTION-2026-12-14.md. Pre-audit testnet/regtest only, no real funds.
 

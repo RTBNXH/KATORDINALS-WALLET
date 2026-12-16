@@ -6,6 +6,7 @@
   <header class="topbar">
     <div class="brand"><img src="icons/icon-48.png" alt=""><div><h1>KATORDINALS</h1><p>Wallet · pre-audit testnet/regtest</p></div></div>
     <span class="badge">NO REAL FUNDS</span>
+    <button id="lock-now" class="secondary" hidden>Lock Now</button>
   </header>
   <p id="status" class="status" aria-live="polite">Loading…</p>
 
@@ -24,10 +25,17 @@
 
   <section id="screen-unlock" class="screen" hidden>
     <div class="card"><h2>Welcome back</h2><p>Unlock your existing wallet. Updating the extension does not erase it.</p>
+      <p id="pending-badge" class="warn" hidden></p>
       <label>Password<input id="unlock-pass" type="password" autocomplete="current-password"></label>
       <button id="unlock" class="primary">Unlock</button>
       <button id="unlock-import" class="secondary">Import a different wallet</button>
       <p class="hint">Forgot the password? Support cannot recover it. Import again with your recovery phrase.</p>
+    </div>
+    <div class="card">
+      <h2>Connected sites</h2>
+      <p class="hint">Disconnecting revokes a site immediately and never requires unlocking. A disconnected site must reconnect with your approval.</p>
+      <div id="connected-sites-locked"></div>
+      <button id="disconnect-all-locked" class="danger">Disconnect All Sites</button>
     </div>
   </section>
 
@@ -146,6 +154,20 @@
       <button id="view-phrase" class="secondary">View secret recovery phrase</button>
       <div id="view-phrase-out" class="phrase" hidden></div>
       <button class="secondary" disabled>Export private key — unavailable until audit</button>
+      <h3>Security</h3>
+      <label>Auto-lock<select id="settings-autolock">
+        <option value="0">Immediately when the wallet window closes</option>
+        <option value="1">After 1 minute idle</option>
+        <option value="5">After 5 minutes idle</option>
+        <option value="15">After 15 minutes idle (default)</option>
+        <option value="60">After 60 minutes idle</option>
+        <option value="never">Never</option>
+      </select></label>
+      <p id="autolock-never-warning" class="warn" hidden>WARNING: “Never” keeps the wallet unlocked until you lock it yourself or the computer locks. Anyone with access to this device could approve requests. Not recommended.</p>
+      <p id="autolock-status" class="hint"></p>
+      <h3>Connected sites</h3>
+      <div id="connected-sites"></div>
+      <button id="disconnect-all" class="danger">Disconnect All Sites</button>
       <button id="lock" class="danger">Lock wallet</button>
     </div>
   </section>
