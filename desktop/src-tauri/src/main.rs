@@ -104,7 +104,8 @@ fn parse_connect_link(url: &str, now: u64) -> Result<PendingConnect, String> {
 }
 
 fn valid_account(a: &str) -> bool {
-    (a.starts_with("kat1") || a.starts_with("tkat1") || a.starts_with("bcrt1"))
+    // Testnet default tkat1; bcrt1 regtest explicit. kat1 mainnet rejected.
+    (a.starts_with("tkat1") || a.starts_with("bcrt1"))
         && a.len() >= 14
         && a.len() <= 90
         && a.bytes().all(|c| c.is_ascii_alphanumeric())
@@ -210,7 +211,7 @@ fn approve_connect(
     if !valid_account(&account) {
         return Err("BAD_ACCOUNT".into());
     }
-    if !["regtest", "testnet", "mainnet-address-only"].contains(&network.as_str()) {
+    if !["testnet", "regtest"].contains(&network.as_str()) { // mainnet-address-only rejected
         return Err("BAD_NETWORK".into());
     }
     let pending = {
@@ -318,6 +319,7 @@ mod tests {
     #[test]
     fn account_validation() {
         assert!(valid_account("tkat1qqqqqqqqqqqqqqqqqq"));
+        assert!(!valid_account("kat1qqqqqqqqqqqqqqqqqq")); // mainnet rejected
         assert!(!valid_account("bc1qqqqqqqqqqqqqqqqqqq"));
         assert!(!valid_account("tkat1';DROP"));
     }

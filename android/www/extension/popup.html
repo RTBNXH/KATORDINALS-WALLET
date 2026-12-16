@@ -18,7 +18,8 @@
     <button id="welcome-create" class="primary big">Create New Wallet</button>
     <button id="welcome-import" class="secondary big">I Already Have a Wallet</button>
     <button class="ghost" disabled>Connect Hardware Wallet — unavailable until audit</button>
-    <p class="warn">PRE-AUDIT · TESTNET/REGTEST ONLY · NO REAL FUNDS. Mainnet is address-display only.</p>
+    <p class="warn">PRE-AUDIT · TESTNET DEFAULT (tkat1…) · REGTEST LOCAL ONLY · NO REAL FUNDS. Mainnet is not available in this build.</p>
+    <p class="hint">Separated state: testnet/regtest wallet state is separate — no mainnet address, balance, or session is created, shown, or carried over. A saved mainnet preference from an older build is coerced to KAT Testnet.</p>
   </section>
 
   <section id="screen-unlock" class="screen" hidden>
@@ -54,7 +55,7 @@
     </div>
     <div id="create-step-4" class="card" hidden>
       <h2>Address &amp; network</h2>
-      <p>Taproot is the real supported KAT format. Choose the network this wallet opens on; the same phrase derives all three.</p>
+      <p>Taproot is the real supported KAT format. KAT Testnet (tkat1…) is the default this wallet opens on; regtest is explicit local development only. No mainnet address is derived.</p>
       <div id="address-options"></div>
       <div class="option disabled"><b>Native SegWit / Nested SegWit / Legacy</b><span>Unavailable for KAT until derivation and signing are audited. No preview is faked.</span></div>
       <button id="create-next-4" class="primary">Continue</button>
@@ -84,7 +85,7 @@
           <label>Preset<select id="import-preset"><option value="kat">KAT standard</option><option value="custom">Custom HdPath</option></select></label>
           <label>Derivation path<input id="import-path" class="mono" value="m/86'/3001'/0'/0/0" spellcheck="false"></label>
           <label>Optional BIP39 passphrase<input id="import-bip39-pass" type="password" autocomplete="off"></label>
-          <label>Network<select id="import-network"><option value="katTest">KAT Testnet (tkat1…)</option><option value="katRegtest">KAT Regtest (bcrt1…)</option><option value="katMain">KAT Mainnet address only (kat1…)</option></select></label>
+          <label>Network<select id="import-network"><option value="katTest">KAT Testnet (tkat1…)</option><option value="katRegtest">KAT Regtest (bcrt1…)</option></select></label>
         </details>
         <button id="import-discover" class="secondary">Preview accounts</button>
         <div id="discovery"></div>
@@ -108,7 +109,7 @@
     <div class="dash-head">
       <button id="account-pill" class="pill">Wallet 1 / Account 1</button>
       <select id="network-pill" aria-label="Network">
-        <option value="katTest">Testnet</option><option value="katRegtest">Regtest</option><option value="katMain">Mainnet address</option>
+        <option value="katTest">Testnet</option><option value="katRegtest">Regtest</option>
       </select>
     </div>
     <div class="card hero-balance">
@@ -134,7 +135,7 @@
   <section id="screen-settings" class="screen" hidden>
     <div class="card">
       <h2>Settings</h2>
-      <label>Network<select id="settings-network"><option value="katTest">KAT Testnet (tkat1…)</option><option value="katRegtest">KAT Regtest (bcrt1…)</option><option value="katMain">KAT Mainnet address only (kat1…)</option></select></label>
+      <label>Network<select id="settings-network"><option value="katTest">KAT Testnet (tkat1…)</option><option value="katRegtest">KAT Regtest (bcrt1…)</option></select></label>
       <label>Account<select id="settings-account"><option value="0">Account 1</option><option value="1">Account 2</option><option value="2">Account 3</option></select></label>
       <button id="settings-apply" class="primary">Apply network/account</button>
       <h3>Address type</h3>

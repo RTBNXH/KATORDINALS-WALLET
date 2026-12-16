@@ -73,11 +73,23 @@ assert.ok(rel.files.length>=16,'manifest covers packaged files');
 const zipData=readFileSync(join(root,'dist','katordinals-wallet-extension.zip'));
 assert.equal(distRel.zip.sha256,sha(zipData),'zip sha256 verifies');
 assert.equal(distRel.zip.bytes,zipData.length,'zip bytes verify');
-const { katAddressesForMnemonic, validateMnemonic } = await import('../extension/src/kat-core.js');
+// No katMain anywhere in the packaged UI/background (comments aside):
+// no mainnet option, derivation, or mainnet-address-only network name.
+for (const f of ['popup.html', 'popup.js', 'background.js', 'src/kat-core.js', 'inpage.js']) {
+  const src = readFileSync(join(pkg, f), 'utf8');
+  assert.ok(!src.includes('value="katMain"') && !src.includes("katMain:{"),
+    `no katMain option/derivation in ${f}`);
+}
+assert.ok(popup.includes('TESTNET DEFAULT (tkat1') && popup.includes('Separated state'),
+  'popup testnet-default + separated-state note');
+const { katAddressesForMnemonic, validateMnemonic, deriveKatTaproot, mnemonicToSeed } =
+  await import('../extension/src/kat-core.js');
 const phrase='abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
 assert.equal(await validateMnemonic(phrase), true);
 const addrs=await katAddressesForMnemonic(phrase);
-assert.equal(addrs.katMain.address,'kat1p7rljyt78cmevxwy7ewv4sv2ntfdefrhngmp924upxjmas2v5c6jsgqdh99');
+assert.equal(addrs.katMain, undefined, 'no mainnet address derived');
+await assert.rejects(async () => deriveKatTaproot(await mnemonicToSeed(phrase), { network: 'katMain' }),
+  /UNKNOWN_KAT_NETWORK/, 'katMain derivation rejected');
 assert.equal(addrs.katTest.address,'tkat1p7rljyt78cmevxwy7ewv4sv2ntfdefrhngmp924upxjmas2v5c6jsr0ff6s');
 assert.equal(addrs.katRegtest.address,'bcrt1p7rljyt78cmevxwy7ewv4sv2ntfdefrhngmp924upxjmas2v5c6jsrf5gk8');
 console.log('extension-package: sideload zip/folder, injection, PSBT-only, no-Buffer OK');

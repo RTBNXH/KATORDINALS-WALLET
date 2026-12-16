@@ -30,7 +30,9 @@ const adapter = createChromeStorageLocalAdapter(chrome);
 let keystore = null;
 let walletInfo = null;
 const PREFS_KEY='katordinals.prefs.v1';
-async function loadPrefs(){try{const o=await chrome.storage.local.get(PREFS_KEY);const v=o?.[PREFS_KEY];return {network:['katMain','katTest','katRegtest'].includes(v?.network)?v.network:'katTest',account:Number.isInteger(v?.account)&&v.account>=0&&v.account<1000?v.account:0};}catch{return {network:'katTest',account:0};}}
+// Separated state: a legacy katMain pref is coerced to KAT Testnet
+// (tkat1, the default) and rewritten; no mainnet state is carried over.
+async function loadPrefs(){try{const o=await chrome.storage.local.get(PREFS_KEY);const v=o?.[PREFS_KEY];const prefs={network:['katTest','katRegtest'].includes(v?.network)?v.network:'katTest',account:Number.isInteger(v?.account)&&v.account>=0&&v.account<1000?v.account:0};if(v&&v.network!==prefs.network)await savePrefs(prefs).catch(()=>{});return prefs;}catch{return {network:'katTest',account:0};}}
 async function savePrefs(prefs){await chrome.storage.local.set({[PREFS_KEY]:prefs});}
 function getKeystore() {
   if (!keystore) {
@@ -47,7 +49,7 @@ function armAutoLock() {
   clearTimeout(lockTimer);
   lockTimer = setTimeout(() => lockAll(), AUTO_LOCK_MS);
 }
-const NETWORK_NAMES = { katRegtest: 'regtest', katTest: 'testnet', katMain: 'mainnet-address-only' };
+const NETWORK_NAMES = { katRegtest: 'regtest', katTest: 'testnet' }; // no mainnet name exists
 // Provider events fan out to connected tabs only. Payloads carry public
 // addresses/network names, never keys or session ids.
 function notifyTabs(event, payload, extra = {}) {
@@ -112,7 +114,7 @@ async function describeMaterial(material) {
   if (material.length === 32) {
     const digest = await crypto.subtle.digest('SHA-256', material);
     return { kind:'legacy-recovery-code', network:'katTest', account:0,
-      path:'legacy', addresses:{ katTest:'kat1test' + hex(digest).slice(0,32) }, balance:'UNKNOWN' };
+      path:'legacy', addresses:{ katTest:'tkat1test' + hex(digest).slice(0,32) }, balance:'UNKNOWN' };
   }
   return null;
 }
@@ -161,7 +163,7 @@ async function createOrImportBip39({ passphrase, mnemonic, bip39Passphrase='', a
   let parsedPath;
   try { parsedPath = parseKatPath(path || `m/86'/3001'/${account}'/0/0`); }
   catch { return { ok:false, error:'BAD_DERIVATION_PATH' }; }
-  if (!['katMain','katTest','katRegtest'].includes(network)) return { ok:false, error:'BAD_NETWORK' };
+  if (!['katTest','katRegtest'].includes(network)) return { ok:false, error:'BAD_NETWORK' }; // katMain rejected on create/import
   const material = new TextEncoder().encode(JSON.stringify({
     v:2, kind:'bip39', mnemonic:phrase, bip39Passphrase:String(bip39Passphrase||''),
     account:parsedPath.account, network, path:parsedPath.path }));
@@ -251,7 +253,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           case 'KAT_UI_SET_PREFS': {
             if (vault.locked || !walletInfo || walletInfo.kind !== 'bip39') return sendResponse({ ok:false, error:'VAULT_LOCKED' });
             const prefs = { network: msg.network, account: msg.account };
-            if (!['katMain','katTest','katRegtest'].includes(prefs.network)
+            if (!['katTest','katRegtest'].includes(prefs.network) // katMain rejected on set
               || !Number.isInteger(prefs.account) || prefs.account < 0 || prefs.account >= 1000) {
               return sendResponse({ ok:false, error:'BAD_PREFS' });
             }
@@ -259,18 +261,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             await savePrefs(prefs);
             vault.lock(); // signer swap; sessions survive regtest<->testnet
             if (!(await activateSigner())) { lockAll(); return sendResponse({ ok:false, error:'UNLOCK_FAILED' }); }
-            if (prefs.network === 'katMain') {
-              // Consent covered regtest/testnet only: mainnet address
-              // display revokes dApp sessions, accountsChanged [] fires.
-              notifyTabs('networkChanged', 'mainnet-address-only');
-              notifyTabs('accountsChanged', []);
-              handshake.lockAll(); handshake.unlock();
-            } else {
-              if (prefs.network !== prevNetwork) {
-                notifyTabs('networkChanged', NETWORK_NAMES[prefs.network]);
-              }
-              notifyTabs('accountsChanged', [walletInfo.addresses[walletInfo.network]]);
+            if (prefs.network !== prevNetwork) {
+              notifyTabs('networkChanged', NETWORK_NAMES[prefs.network]);
             }
+            notifyTabs('accountsChanged', [walletInfo.addresses[walletInfo.network]]);
             return sendResponse({ ok:true, result:{ wallet:walletInfo } });
           }
           case 'KAT_UI_VIEW_PHRASE': {

@@ -16,13 +16,13 @@
     },
     {
       "path": "background.js",
-      "bytes": 18597,
-      "sha256": "51f25272700544163d4e8cafb0f4a079dc015286e4822d26e03296eb1c86860a"
+      "bytes": 18446,
+      "sha256": "eea4bd1bc2f29b4e9c0aef7a6d85f89a381760b7ab66e844210591e2eb4a8723"
     },
     {
       "path": "content-bridge.js",
-      "bytes": 8521,
-      "sha256": "4d89910c4b386c255e11e1cd5a66ade69da44d41a10ab5326eef4fe09b825b81"
+      "bytes": 8540,
+      "sha256": "cbabc255e51c899c5dc43a2bf69b7975e535c5a9924a276bb9b86b9c59b5bc17"
     },
     {
       "path": "core/src/bytes.js",
@@ -61,8 +61,8 @@
     },
     {
       "path": "inpage.js",
-      "bytes": 9729,
-      "sha256": "7c55fbc60048267e8b506f657b2c3e3faa4a4d2f063847cea3c70689c3afb9a8"
+      "bytes": 9843,
+      "sha256": "fc9dc4d625b62202d794eeb411bec2d756025bf607bb42f8f91f395e199376ab"
     },
     {
       "path": "manifest.json",
@@ -76,13 +76,13 @@
     },
     {
       "path": "popup.html",
-      "bytes": 12419,
-      "sha256": "914cb176ee3e64b22e2d282e40e8e7999fc64a6246b4010775df287a1987e530"
+      "bytes": 12567,
+      "sha256": "6ad7e05a13bcee5a03932979b7d140ce84ca101407cb75620881aa2259277936"
     },
     {
       "path": "popup.js",
-      "bytes": 16316,
-      "sha256": "068ee56b928c596a368e6d5b05f4ec5ca2ffde181015987703c7aa7cc0a505c8"
+      "bytes": 16384,
+      "sha256": "8b8e7bcae7db8a314bc02d8ff47710b10fd8d97d633b649b1ef280a49b33a986"
     },
     {
       "path": "src/handshake.js",
@@ -96,8 +96,8 @@
     },
     {
       "path": "src/kat-core.js",
-      "bytes": 20814,
-      "sha256": "d94acc3b6aad807b364714a2c25c6be8f9e19b94cf0c87840e891934291f307b"
+      "bytes": 20872,
+      "sha256": "28cf5d3fdb67bc4e9a73c2916683e5ce08ec83000161b41dea7fd94f27b48fb4"
     },
     {
       "path": "src/origin.js",

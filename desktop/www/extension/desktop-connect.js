@@ -10,11 +10,15 @@
   function currentAccount() {
     var a = (el("receive-full") || {}).textContent || "";
     a = a.trim();
-    return /^(kat1|tkat1|bcrt1)[a-z0-9]{10,}$/.test(a) ? a : null;
+    // Testnet default tkat1; bcrt1 regtest explicit. kat1 mainnet rejected.
+    return /^(tkat1|bcrt1)[a-z0-9]{10,}$/.test(a) ? a : null;
   }
   function currentNetwork() {
     var v = (el("network-pill") || {}).value || "";
-    return ["regtest", "testnet", "mainnet-address-only"].includes(v) ? v : "testnet";
+    // Pill values are katTest/katRegtest; katMain/mainnet -> null (blocked).
+    if (v === "katRegtest" || v === "regtest") return "regtest";
+    if (v === "katTest" || v === "testnet" || v === "") return "testnet";
+    return null;
   }
   function overlay(p) {
     var old = el("desktop-connect-overlay");
@@ -43,14 +47,14 @@
     el("dc-chain").textContent = p.chain;
     el("dc-acct").textContent = acct ? "Account: " + acct
       : "Unlock or create your wallet first, then Approve enables.";
-    el("dc-approve").disabled = !acct;
+    el("dc-approve").disabled = !acct || !currentNetwork();
     el("dc-reject").onclick = function () {
       invoke("reject_connect").catch(function () {});
       box.remove(); shownNonce = null;
     };
     el("dc-approve").onclick = async function () {
       var account = currentAccount();
-      if (!account) { el("dc-status").textContent = "Unlock/create wallet first."; return; }
+      if (!account || !currentNetwork()) { el("dc-status").textContent = "MAINNET_REJECTED — unlock a KAT Testnet (tkat1) wallet first."; return; }
       try {
         var r = await invoke("approve_connect", { account: account, network: currentNetwork() });
         el("dc-status").textContent = "Approved — portal should connect automatically. Keep this app open a few seconds.";

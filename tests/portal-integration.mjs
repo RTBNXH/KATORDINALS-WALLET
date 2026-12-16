@@ -1,6 +1,7 @@
 // Cross-repo integration: portal (kat-five-guardians website/index.html)
 // <-> KATORDINALS WALLET provider + WalletConnect session model.
-// Simulated only: no relay/projectId, no real keys, regtest/testnet only.
+// Simulated only: no relay/projectId, no real keys. Portal locked to
+// KAT Testnet (kat:testnet, tkat1); wallet WC model still regtest/testnet.
 // Requires sibling checkout ../kat-five-guardians; skips honestly if absent.
 import assert from 'node:assert';
 import { existsSync, readFileSync } from 'node:fs';
@@ -19,7 +20,7 @@ assert.ok(idx.includes('__katordinalsConnect') && idx.includes('NEXUS_TREASURY_S
 assert.ok(!idx.includes('innerHTML'), 'portal has no innerHTML sink');
 const script = idx.match(/BEGIN GENERATED KATORDINALS WALLET JS[\s\S]*?<script>([\s\S]*?)<\/script>/)[1];
 const tick = async () => { await new Promise((r) => setImmediate(r)); await new Promise((r) => setImmediate(r)); };
-const mk = (attrs = {}) => ({ hidden: true, textContent: '', value: 'kat:regtest', _l: {}, _a: attrs,
+const mk = (attrs = {}) => ({ hidden: true, textContent: '', value: 'kat:testnet', _l: {}, _a: attrs,
   addEventListener(ev, fn) { this._l[ev] = fn; },
   getAttribute(k) { return this._a[k]; }, click() { return this._l.click && this._l.click(); } });
 function loadPortal(provider) {
@@ -40,12 +41,13 @@ let n = 0; const ok = (name) => { n++; console.log('ok', name); };
 {
   const { els, btns, W } = loadPortal(null);
   assert.equal(W.providerDetected(), false);
-  assert.deepEqual([...W.chains], ['kat:regtest', 'kat:testnet']);
+  assert.deepEqual([...W.chains], ['kat:testnet'], 'portal locked testnet only');
+  assert.ok(idx.includes('id="kw-testnet-banner"') && idx.includes('TESTNET'), 'visible TESTNET banner');
   els['hm-connect'].click();
   assert.ok(els['kw-status'].textContent.includes('WALLET_UNAVAILABLE'));
   btns[2].click();
   assert.ok(els['kw-prompt'].textContent.includes('RELAY_NOT_CONFIGURED'));
-  assert.ok(els['kw-prompt'].textContent.includes('Chains: kat:regtest'));
+  assert.ok(els['kw-prompt'].textContent.includes('Chains: kat:testnet'));
   // Legacy EVM pruned 2026-12-13: portal prompt must offer kat_signPsbt
   // only. DEPENDENCY: guardians sibling must match in website/index.html
   // (methods:["kat_signPsbt"]); this assertion is the new expectation.
@@ -64,7 +66,7 @@ let n = 0; const ok = (name) => { n++; console.log('ok', name); };
   const provider = { isKatordinalsWallet: true,
     request: async (method, params) => { calls.push([method, params]);
       if (method === 'kat_lockStatus') return { locked: false };
-      if (method === 'kat_getAccounts') return { accounts: ['kat1regtestaccount000'] };
+      if (method === 'kat_getAccounts') return { accounts: ['tkat1testnetaccount000'] };
       if (method === 'kat_signPsbt') return { signature: 'sig-' + params.packet.nonce };
       throw new Error('WALLET_UNKNOWN_METHOD'); } };
   const { els, btns } = loadPortal(provider);
@@ -72,7 +74,7 @@ let n = 0; const ok = (name) => { n++; console.log('ok', name); };
   assert.ok(els['kw-status'].textContent.includes('Connected (request-only)'));
   btns[1].click(); await tick();
   const sign = calls.find((c) => c[0] === 'kat_signPsbt');
-  assert.ok(sign && sign[1].packet.chainId === 'kat-regtest' && sign[1].packet.feeSat === 500, 'PSBT packet chain/fee');
+  assert.ok(sign && sign[1].packet.chainId === 'kat-testnet' && sign[1].packet.feeSat === 500, 'PSBT packet chain/fee');
   assert.ok(sign[1].packet.nonce.length >= 16 && sign[1].packet.expiresAt > Date.now());
   assert.ok(!('confirmed' in sign[1]) && !('userApproved' in sign[1]),
     'portal cannot confirm; extension UI only');

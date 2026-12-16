@@ -39,7 +39,7 @@ function phraseGrid(el,phrase){
 }
 async function renderAddressOptions(){
   const addrs=await katAddressesForMnemonic(draftPhrase,{account:0});
-  const labels={katTest:'Taproot Testnet — recommended for testing',katRegtest:'Taproot Regtest — local development',katMain:'Taproot Mainnet — address display only'};
+  const labels={katTest:'Taproot Testnet (tkat1…) — default',katRegtest:'Taproot Regtest — local development only'};
   $('address-options').replaceChildren(...Object.entries(addrs).map(([id,v])=>{
     const b=document.createElement('button');b.type='button';b.className='option'+(id===selectedNetwork?' selected':'');
     const title=document.createElement('b');title.textContent=labels[id];
@@ -54,9 +54,10 @@ function createStep(n){
 function renderDashboard(){
   const w=state?.wallet; if(!w)return;
   $('account-pill').textContent=`Wallet 1 / Account ${(w.account??0)+1}${w.kind==='legacy-recovery-code'?' · Legacy':''}`;
-  $('network-pill').value=w.network; $('settings-network').value=w.network;
+  const net=['katTest','katRegtest'].includes(w.network)?w.network:'katTest'; // legacy katMain coerced to testnet
+  $('network-pill').value=net; $('settings-network').value=net;
   $('settings-account').value=String(Math.min(w.account??0,2));
-  const addr=w.addresses?.[w.network]||'UNKNOWN';
+  const addr=w.addresses?.[net]||w.addresses?.katTest||'UNKNOWN';
   $('dash-address').textContent=trunc(addr); $('receive-full').textContent=addr;
   $('settings-address').textContent=addr+' · '+(w.path||'');
 }

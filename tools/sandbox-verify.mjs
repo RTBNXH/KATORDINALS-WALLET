@@ -281,6 +281,26 @@ export async function runSandboxVerification() {
       && Array.isArray(v) && v[0].startsWith('bcrt1p')));
   windows.page.cat.removeListener('accountsChanged', onAccounts);
 
+  // Mainnet lockout: katMain set/create rejected; a legacy stored
+  // katMain pref is coerced to KAT Testnet (separated state).
+  const uiSender = { id: EXT_ID, url: `chrome-extension://${EXT_ID}/popup.html`,
+    tab: { id: 99, url: `chrome-extension://${EXT_ID}/popup.html` } };
+  const ui = (msg) => new Promise((res) => deliver(msg, uiSender, res));
+  const setMain = await ui({ type: 'KAT_UI_SET_PREFS', network: 'katMain', account: 0 });
+  check('katMain set-prefs rejected', setMain.ok === false && setMain.error === 'BAD_PREFS');
+  const createMain = await ui({ type: 'KAT_UI_CREATE',
+    passphrase: 'sandbox-passphrase-1', network: 'katMain', account: 0,
+    mnemonic: 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about' });
+  check('katMain create rejected, wallet untouched',
+    createMain.ok === false && createMain.error === 'BAD_NETWORK');
+  storage.set('katordinals.prefs.v1', { network: 'katMain', account: 0 });
+  const coerced = await ui({ type: 'KAT_UI_STATE' });
+  check('legacy katMain pref coerced to katTest and rewritten',
+    coerced.result.prefs.network === 'katTest'
+    && storage.get('katordinals.prefs.v1').network === 'katTest');
+  const back = await ui({ type: 'KAT_UI_SET_PREFS', network: 'katRegtest', account: 0 });
+  check('regtest explicit switch still works after coercion', back.ok === true);
+
   // Lock from popup: accountsChanged [] + LOCKED state reach the page.
   els.lock.click();
   await until(() => els.status.textContent.startsWith('Locked'), 'locked');

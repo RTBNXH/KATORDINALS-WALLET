@@ -14,7 +14,7 @@
 // - signMessage is LOCKED: blind-signing paths were deleted by design.
 // - sendKat/sendBitcoin are UNAVAILABLE: no gateway/broadcast exists.
 // - getBalance returns UNKNOWN (nulls), never invented numbers.
-// - getNetwork is 'regtest' | 'testnet' | 'mainnet-address-only'.
+// - getNetwork is 'testnet' (default) | 'regtest'; mainnet rejected.
 (() => {
   if (window.katordinals) return;
   const METHODS = new Set(['kat_getAccounts', 'kat_signPsbt', 'kat_lockStatus',
@@ -59,7 +59,7 @@
         }
         emit('accountsChanged', Object.freeze([...d.payload]));
       } else if (d.event === 'networkChanged'
-        && ['regtest', 'testnet', 'mainnet-address-only'].includes(d.payload)) {
+        && ['testnet', 'regtest'].includes(d.payload)) { // mainnet-address-only dropped
         emit('networkChanged', d.payload);
       }
       return;
@@ -126,7 +126,7 @@
   // approval in the popup. Resolves only after user consent.
   function connect(chains) {
     return new Promise((resolve, reject) => {
-      const wanted = Array.isArray(chains) ? chains : ['kat:regtest'];
+      const wanted = Array.isArray(chains) ? chains : ['kat:testnet']; // testnet default
       if (wanted.some((c) => !CHAINS.includes(c))) return reject(new Error('UNAUTHORIZED'));
       if (pending.size >= MAX_PENDING) return reject(new Error('WALLET_TOO_MANY_PENDING'));
       const id = rid();
@@ -166,7 +166,8 @@
     },
     getNetwork: async () => {
       const r = await request('kat_getNetwork');
-      return r && typeof r.network === 'string' ? r.network : 'testnet';
+      if (r && ['testnet', 'regtest'].includes(r.network)) return r.network;
+      throw new Error('MAINNET_REJECTED'); // incl. legacy mainnet-address-only
     },
     getBalance: () => request('kat_getBalance'),
     lockStatus: () => request('kat_lockStatus'),

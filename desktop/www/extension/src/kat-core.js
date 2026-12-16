@@ -1,8 +1,9 @@
 
 // Real KAT wallet core for the extension: BIP39 + BIP32/BIP86 Taproot.
 // Pure JS + WebCrypto. No Buffer, no WASM, no mock derivation, no logging.
+// TESTNET default (tkat1); regtest explicit local only. No katMain:
+// mainnet is not derived, displayed, or carried in separated test state.
 export const KAT_NETWORKS = {
-  katMain:{id:'katMain',label:'KAT Mainnet (address only)',hrp:'kat',coinType:3001},
   katTest:{id:'katTest',label:'KAT Testnet',hrp:'tkat',coinType:3001},
   katRegtest:{id:'katRegtest',label:'KAT Regtest',hrp:'bcrt',coinType:3001},
 };

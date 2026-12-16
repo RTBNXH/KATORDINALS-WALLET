@@ -120,7 +120,7 @@
     const data = event.data;
     if (!data || typeof data.id !== 'string') return;
     if (data.__katordinalsConnect === true) {
-      handshake(Array.isArray(data.chains) ? data.chains : ['kat:regtest']).then((result) => {
+      handshake(Array.isArray(data.chains) ? data.chains : ['kat:testnet']).then((result) => { // testnet default
         if (result && result.state === 'AUTHORIZED' && typeof result.sessionId === 'string') {
           sessionId = result.sessionId; storeSession(sessionId);
           window.postMessage({ __katordinalsExpose: true, // sessionId never leaves isolated bridge (audit fix)

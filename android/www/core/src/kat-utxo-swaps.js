@@ -62,7 +62,7 @@ const packetInput = (u, flags = {}) => ({ txid: u.txid, vout: u.vout,
 function makePacket(chainId, inputs, outputs, feeSat, nonce, expiresAt) {
   return { version: 1, chainId, inputs, outputs, feeSat, nonce, expiresAt };
 }
-const meta = (o) => ({ chainId: o.chainId ?? 'kat-regtest',
+const meta = (o) => ({ chainId: o.chainId ?? 'kat-testnet', // testnet default
   nonce: o.nonce ?? 'kat-drawer-nonce-0001',
   expiresAt: o.expiresAt ?? Date.now() + 15 * 60 * 1000,
   feeRateSatVb: o.feeRateSatVb ?? 2 });

@@ -17,7 +17,7 @@ browser sender and revalidates session+origin+chain on every request.
   auto-reconnect probe; bridge session resume, background revalidates).
 - `disconnect()` -> revokes this origin's session; fires
   `accountsChanged []`.
-- `getNetwork()` -> `'regtest' | 'testnet' | 'mainnet-address-only'`.
+- `getNetwork()` -> `'testnet'` (default) | `'regtest'`; mainnet (incl. legacy `mainnet-address-only`) is rejected.
 - `getBalance()` -> `{confirmed:null, unconfirmed:null, total:null,
   unknown:true}` — UNKNOWN, never invented (no gateway connected).
 - `signPsbt({ packet })` -> ONLY signing method. Packet:
