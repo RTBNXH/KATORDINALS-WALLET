@@ -26,6 +26,8 @@ const ORIGIN = 'https://8ie8ieengine.xyz';
 assert.equal(FORGE_ETCH_SERVICE_RECIPIENT,
   'tkat1p7tcc4f0hgaxnta4c2lhmp44azwjerzcu9cnmzyxu0cmedwgcv7qqsmnajj');
 assert.ok(decodeKatTaprootAddress(FORGE_ETCH_SERVICE_RECIPIENT, 'tkat'));
+// DeWayn 2026-12-18: etch service fee locked at 0.001 KAT flat.
+assert.equal(FORGE_ETCH_SERVICE_SAT, 100000);
 
 await test('encoder vectors: LEB128, names, spacers, commitment bytes', () => {
   assert.deepEqual([...encodeLeb128(0n)], [0]);
@@ -155,7 +157,7 @@ await test('etch packet: prepare breakdown, approve, sighash verifies, runestone
   assert.equal(signCalls, 0);
   const ui = vault.pendingForUi()[0];
   for (const s of ['Etch rune: KILLAH•AUDIO•TOOLS', 'premine 1000000',
-    'cap 21000', 'amount 1000', '25 KAT', FORGE_ETCH_SERVICE_RECIPIENT,
+    'cap 21000', 'amount 1000', '0.001 KAT (100000 sat)', FORGE_ETCH_SERVICE_RECIPIENT,
     'Runestone (wallet-derived): ' + packet.outputs[0].dataHex,
     vsize + ' vB', 'network fee ' + feeSat + ' sat']) {
     assert.ok(ui.summary.includes(s), s);
@@ -217,6 +219,14 @@ await test('negatives: fee recipient/amount, tampered runestone, kat1, cap, name
   p.outputs[2].address = DEST; cases.push([p, 'PSBT_BAD_FORGE_SERVICE_FEE']);
   p = clone(etch); p.forge.serviceFeeSat = FORGE_ETCH_SERVICE_SAT - 1;
   p.outputs[2].amountSat -= 1; p.outputs[3].amountSat += 1;
+  cases.push([p, 'PSBT_BAD_FORGE_SERVICE_FEE']);
+  p = clone(etch); p.forge.serviceFeeSat = FORGE_ETCH_SERVICE_SAT + 1;
+  p.outputs[2].amountSat += 1; p.outputs[3].amountSat -= 1;
+  cases.push([p, 'PSBT_BAD_FORGE_SERVICE_FEE']);
+  // Superseded 25 KAT amount must refuse, even self-consistent.
+  p = clone(etch); p.forge.serviceFeeSat = 2500000000;
+  p.inputs[0].amountSat += 2500000000 - FORGE_ETCH_SERVICE_SAT;
+  p.outputs[2].amountSat = 2500000000;
   cases.push([p, 'PSBT_BAD_FORGE_SERVICE_FEE']);
   p = clone(etch); p.outputs[0].dataHex = p.outputs[0].dataHex.slice(0, -2) + 'ff';
   cases.push([p, 'PSBT_RUNESTONE_MISMATCH']);

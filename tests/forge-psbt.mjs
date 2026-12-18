@@ -41,17 +41,17 @@ function makeVault() {
 const ETCH_FORGE = { action: 'etch', phase: 'etch', name: 'KILLAH\u2022AUDIO',
   divisibility: 2, symbol: 'K', premine: '1000',
   terms: { cap: '21000', amount: '100' }, destination: OWN, postageSat: 330,
-  feeRateSatPerVb: 1, serviceFeeSat: 2500000000,
+  feeRateSatPerVb: 1, serviceFeeSat: 100000,
   serviceFeeRecipient: FORGE_ETCH_SERVICE_RECIPIENT };
 const etchOutputs = (changeAddress = OWN, changeSat = 89000) => [
   { role: 'opreturn', amountSat: 0, dataHex: expectedRunestoneScriptHex(ETCH_FORGE) },
   { role: 'destination', address: OWN, amountSat: 330 },
-  { role: 'forge-fee', address: FORGE_ETCH_SERVICE_RECIPIENT, amountSat: 2500000000 },
+  { role: 'forge-fee', address: FORGE_ETCH_SERVICE_RECIPIENT, amountSat: 100000 },
   { role: 'change', address: changeAddress, amountSat: changeSat },
 ];
 const ETCH_FEE = exactFeeSat(forgeKeyPathVsize(
   { inputCount: 1, outputs: etchOutputs(), sighashType: 0 }), 1);
-const ETCH_TOTAL = 330 + 2500000000 + 89000 + ETCH_FEE;
+const ETCH_TOTAL = 330 + 100000 + 89000 + ETCH_FEE;
 const etchPacket = (nonce, over = {}) => ({
   version: 2, chainId: 'kat-testnet',
   forge: { ...ETCH_FORGE },
@@ -108,7 +108,7 @@ await test('etch: pending shows full breakdown, approve returns verifiable signe
   assert.match(b.sighashLabel, /DEFAULT/);
   for (const s of ['FORGE ETCH', 'TESTNET ONLY', OWN, 'Change: 89000',
     'Fee: ' + ETCH_FEE, 'OP_RETURN', 'Sighash: DEFAULT', 'Input 1:',
-    'premine 1000', 'cap 21000', 'amount 100', '25 KAT',
+    'premine 1000', 'cap 21000', 'amount 100', '0.001 KAT (100000 sat)',
     FORGE_ETCH_SERVICE_RECIPIENT, 'Runestone (wallet-derived)']) {
     assert.ok(ui[0].summary.includes(s), s);
   }

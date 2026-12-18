@@ -31,13 +31,15 @@ import { normalizeEtchParams, parseRuneId, encodeRunestone, hexOfBytes }
 export const PSBT_PACKET_CHAINS = Object.freeze(['kat-regtest', 'kat-testnet']);
 export const FORGE_ACTIONS = Object.freeze(['etch', 'mint', 'inscribe']);
 export const FORGE_SIGHASH_TYPES = Object.freeze([0, 1]); // DEFAULT, ALL
-// Locked 2026-12-17: inscribe service fee 0.05 KAT/KB (1 KB=1000 B
-// => 5000 sat/byte) + network sat/vB; etch 25 KAT flat + network;
+// Locked: inscribe service fee 0.05 KAT/KB (1 KB=1000 B
+// => 5000 sat/byte) + network sat/vB (2026-12-17); etch
+// 0.001 KAT flat (100000 sat) + network (DeWayn, 2026-12-18,
+// superseding 25 KAT);
 // mint network fee only, no service fee. The etch recipient is
 // pinned in the wallet: a portal-supplied different recipient is
 // rejected even if the packet is internally consistent.
 export const FORGE_SERVICE_SAT_PER_BYTE = 5000;
-export const FORGE_ETCH_SERVICE_SAT = 2500000000;
+export const FORGE_ETCH_SERVICE_SAT = 100000; // 0.001 KAT
 export const FORGE_ETCH_SERVICE_RECIPIENT =
   'tkat1p7tcc4f0hgaxnta4c2lhmp44azwjerzcu9cnmzyxu0cmedwgcv7qqsmnajj';
 // Same pinned recipient for inscribe service fees (2026-12-17
@@ -162,7 +164,7 @@ function validateForgeMeta(forge) {
     if (badRate) return 'PSBT_BAD_FEE_RATE';
     if (forge.action === 'etch') {
       if (forge.runeId !== undefined) return 'PSBT_BAD_FORGE';
-      // Exact 25 KAT to the wallet-pinned recipient, nothing else.
+      // Exact 0.001 KAT (100000 sat) to the wallet-pinned recipient.
       if (forge.serviceFeeSat !== FORGE_ETCH_SERVICE_SAT
         || forge.serviceFeeRecipient !== FORGE_ETCH_SERVICE_RECIPIENT) {
         return 'PSBT_BAD_FORGE_SERVICE_FEE';
@@ -364,7 +366,7 @@ export function validatePsbtPacket(p, now = Date.now()) {
     if (p.forge.action === 'etch' || p.forge.action === 'mint') {
       // Exact canonical layout, nothing rides along:
       // etch: [opreturn runestone 0, destination postage (self,
-      // rune-bearing, pointer target), forge-fee 25 KAT pinned
+      // rune-bearing, pointer target), forge-fee 0.001 KAT pinned
       // recipient, change?]; mint: same minus forge-fee (network
       // fee only). Destination==signer is enforced at prepare.
       const roles = outputs.map((o) => o.role).join(',');
@@ -512,7 +514,7 @@ export function validatePsbtPacket(p, now = Date.now()) {
             + (forge.terms.offsetEnd ?? 'open') : ' no mint terms')
           + (forge.turbo ? ' turbo' : '')
           + ' postage ' + forge.postageSat + ' sat to your wallet (rune-bearing)'
-          + ' service fee 25 KAT (' + forge.serviceFeeSat + ' sat) to '
+          + ' service fee 0.001 KAT (' + forge.serviceFeeSat + ' sat) to '
           + forge.serviceFeeRecipient
           + ' network fee rate ' + forge.feeRateSatPerVb + ' sat/vB'
           + ' single-tx testnet etch (no name-commitment tx; indexer-enforced uniqueness)'

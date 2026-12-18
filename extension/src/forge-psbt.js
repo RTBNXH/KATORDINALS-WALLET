@@ -95,7 +95,7 @@ export async function forgeSighashes(fields, signerScript, outputScripts = null)
 // public derivation info (no payload/script bytes) for the UI.
 // Pre-approval verification for etch/mint: independently re-derive
 // the runestone from forge params and check the exact output
-// layout, postage-to-self, pinned 25 KAT etch service fee (mint:
+// layout, postage-to-self, pinned 0.001 KAT etch service fee (mint:
 // none), value conservation and exact vsize x rate network fee.
 // Runs before the popup and again at signing; any mismatch throws
 // a named error and nothing is signed. Wallet never broadcasts.

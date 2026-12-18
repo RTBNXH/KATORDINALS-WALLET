@@ -29,9 +29,10 @@ name is only yours once the etch confirms and the indexer reads it
 back. **Mainnet must implement the real ord commitment flow**
 (`runeCommitmentBytes()` in forge-runes.js is provided for that).
 
-## Fees (locked 2026-12-17)
+## Fees (etch re-locked 2026-12-18)
 
-- Etch: **25 KAT flat service fee** (2,500,000,000 sat) to the
+- Etch: **0.001 KAT flat service fee** (100,000 sat; DeWayn
+  2026-12-18, superseding the 2026-12-17 25 KAT fee) to the
   wallet-pinned recipient
   `tkat1p7tcc4f0hgaxnta4c2lhmp44azwjerzcu9cnmzyxu0cmedwgcv7qqsmnajj`
   **+ network fee** exact `ceil(vsize × feeRateSatPerVb)`.
@@ -68,7 +69,7 @@ Etch:
     "turbo": false,
     "destination": "<user tkat1p — must be signer's own>",
     "postageSat": 330, "feeRateSatPerVb": 2,
-    "serviceFeeSat": 2500000000,
+    "serviceFeeSat": 100000,
     "serviceFeeRecipient": "tkat1p7tcc4f0hgaxnta4c2lhmp44azwjerzcu9cnmzyxu0cmedwgcv7qqsmnajj"
   },
   "inputs":  [{ "txid": "<64hex>", "vout": 0, "amountSat": 0,
@@ -76,7 +77,7 @@ Etch:
   "outputs": [
     { "role": "opreturn",    "amountSat": 0, "dataHex": "6a5d…" },
     { "role": "destination", "address": "<user tkat1p>", "amountSat": 330 },
-    { "role": "forge-fee",   "address": "tkat1p7tcc…najj", "amountSat": 2500000000 },
+    { "role": "forge-fee",   "address": "tkat1p7tcc…najj", "amountSat": 100000 },
     { "role": "change",      "address": "<user tkat1p>", "amountSat": 0 }
   ],
   "feeSat": 0, "nonce": "<16-128 chars>", "expiresAt": 0
