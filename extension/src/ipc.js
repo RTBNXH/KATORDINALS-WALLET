@@ -1,7 +1,11 @@
 // Strict IPC schema validation. Fail closed, deterministic error codes, never throw
 // across the boundary, never partially accept a malformed message.
 export const MAX_IPC_BYTES = 16384;
-export const METHODS = Object.freeze(['kat_getAccounts', 'kat_signPsbt', 'kat_lockStatus',
+// kat_signPsbt FORGE inscribe carries the exact payload (<=65,536 B,
+// base64) so the wallet derives the commit address itself; bounded
+// well above the 87,384-char base64 cap, everything else stays 16 KB.
+export const MAX_SIGN_PSBT_IPC_BYTES = 131072;
+export const METHODS = Object.freeze(['kat_getAccounts', 'kat_signPsbt', 'kat_signMarketPsbt', 'kat_lockStatus',
   'kat_getNetwork', 'kat_getBalance', 'kat_disconnect']);
 
 const isPlainObject = (v) => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -14,7 +18,9 @@ export function validateIpcMessage(msg) {
     if (!isPlainObject(msg)) return err('IPC_NOT_OBJECT');
     let bytes;
     try { bytes = new TextEncoder().encode(JSON.stringify(msg)).length; } catch { return err('IPC_UNSERIALIZABLE'); }
-    if (bytes > MAX_IPC_BYTES) return err('IPC_OVERSIZED');
+    const cap = msg.method === 'kat_signPsbt' || msg.method === 'kat_signMarketPsbt'
+      ? MAX_SIGN_PSBT_IPC_BYTES : MAX_IPC_BYTES;
+    if (bytes > cap) return err('IPC_OVERSIZED');
     const allowed = new Set(['id', 'method', 'params']);
     for (const k of Object.keys(msg)) if (!allowed.has(k)) return err('IPC_UNKNOWN_FIELD');
     if (typeof msg.id !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(msg.id)) return err('IPC_BAD_ID');

@@ -1,4 +1,6 @@
-// Shared wallet lifecycle / session-vault / auto-lock logic.
+// Shared wallet lifecycle / auto-lock logic. Unlocked material is
+// memory-only in the background worker: it is NEVER cached in
+// chrome.storage.session (or any storage) for worker-restart restore.
 // Pure and testable: no chrome.*, no DOM, no secrets. The extension
 // background and the desktop/Android shell (same popup+background via
 // tools/build-shell-www.mjs) both drive this module; only the timer
@@ -24,6 +26,15 @@ export const QUEUE_MAX = 16;
 
 export function normalizeAutoLock(value) {
   return AUTO_LOCK_OPTIONS.includes(value) ? value : DEFAULT_AUTO_LOCK_MINUTES;
+}
+
+export const DISPLAY_MODES = Object.freeze(['popup', 'sidepanel']);
+export function normalizeDisplayMode(v) {
+  return DISPLAY_MODES.includes(v) ? v : 'popup';
+}
+export function sidePanelSupported(chromeLike) {
+  return !!(chromeLike && chromeLike.sidePanel
+    && typeof chromeLike.sidePanel.setPanelBehavior === 'function');
 }
 
 // Milliseconds until time-expiry, or null when not time-based (0/never).
@@ -124,8 +135,24 @@ export class PendingRequestQueue {
   #prune() {
     const t = this.#now();
     for (const [id, e] of this.#entries) {
-      if (e.state === 'queued' && e.expiresAt <= t) this.#entries.delete(id);
+      if (e.expiresAt <= t) this.#entries.delete(id);
     }
+  }
+  // Track an already-pending approval (unlocked kat_signPsbt) so its
+  // approve/reject decision can be delivered single-use to the
+  // requesting origin via poll(). Without this the page only ever saw
+  // PENDING_USER_CONFIRMATION and never the signed result.
+  trackDecision(id, origin) {
+    if (typeof id !== 'string' || !id || typeof origin !== 'string' || !origin) {
+      return { ok: false, error: 'BAD_QUEUE_REQUEST' };
+    }
+    this.#prune();
+    if (this.#entries.has(id)) return { ok: false, error: 'DUPLICATE_REQUEST_ID' };
+    if (this.#entries.size >= this.#max * 2) return { ok: false, error: 'QUEUE_FULL' };
+    this.#entries.set(id, { id, kind: 'psbt', origin, chains: null, packet: null,
+      summary: null, state: 'awaiting-approval', result: null,
+      queuedAt: this.#now(), expiresAt: this.#now() + this.#ttlMs });
+    return { ok: true, id };
   }
   enqueue(request = {}) {
     const kind = queueableKind(request);

@@ -19,6 +19,25 @@ wallet everywhere. Seeds/vaults never sync between devices.
 
 ## Latest — newest first
 
+- **2026-12-22 — previews, rune Send, two-step approve-then-sign:**
+  Inscriptions tab renders real previews (image/audio/video via
+  blob:, HTML in a sandboxed opaque-origin iframe with injected
+  no-network CSP, text via textContent; content fetched from the
+  validated gateway because its `frame-ancestors 'self'` blocks
+  direct framing) with tap-to-open detail; Runes tab shows symbol
+  tiles with Send. Send runes from extension/desktop shared UI
+  (packet v5 barrier: wallet re-derived runestone edict, remainder
+  + other runes return via rune-change, inscribed-UTXO and
+  unknown-outpoints refusals, exact fee). All signing (internal
+  KAT/rune Send, dApp send/etch/inscribe/market, desktop market
+  overlay) is two-step UniSat-style: Step 1 Review & approve signs
+  nothing, Step 2 Signature signs. Testnet only; not pushed;
+  real-browser/Windows proof is DeWayn's sideload test.
+
+- **2026-12-22 — unlock persistence without seed caching:** unlocked material is memory-only in the background worker — the sealed `chrome.storage.session` record from 2026-12-16 is REMOVED (legacy record wiped on worker start, never read back), so a worker/browser restart asks for the password again. Popup close/reopen inside the auto-lock window (pref `autoLockMinutes`, default 15) still needs no password while the worker lives; signer/prepare errors no longer lock the session; idle auto-lock is touched across approve → sign → final and driven by `chrome.alarms` (manifest permission) + heartbeat + timestamp validation. Not pushed; real-browser proof is DeWayn's sideload test.
+
+- **2026-12-16 — unlocked session persists + side panel:** sealed session record in trusted-only chrome.storage.session (memory-only, wiped on lock/OS-lock/expiry/browser close; auto-lock 0 never seals) so popup reopen / MV3 worker restart inside the auto-lock window needs no password again; restore never extends idle time. Settings → Display: Popup or Side panel/sidebar (chrome.sidePanel, approvals open beside the page — sign without leaving YouTube; unsupported browsers/desktop/Android fall back to popup/window, setting disabled there). Bridge resume ids are background-mediated (content scripts cannot read session storage). Tests: session-sidepanel 7/7, sandbox 40/40. No push/tag; real-browser side-panel + reopen proof is DeWayn's sideload test.
+
 - **2026-12-16 — vault lifecycle, auto-lock + disconnect:** timestamp-first boot, auto-lock selector 0/1/5/15/60/never (15 default), Lock Now, locked request queue unlock-then-approve, connected-sites per-site/Disconnect All incl. while locked, revocation kills in-flight consents. Tests: lifecycle 14/14, disconnect 9/9, sandbox 37/37. signMessage stays locked, no real funds.
 
 - **2026-12-14 — UTXO protection + atomic-swap mechanics (DoggyMarket-style, for KAT):** core/src/kat-utxo-swaps.js — cardinal/protected partitioning (inscribed UTXOs never selected for fees), inscription transfer, Runes two-step plan, SIGHASH_SINGLE|ANYONECANPAY listing/buy at 1.5% marketplace fee; tests/utxo-swaps.mjs 13/13. Signatures simulation/audit-gated, nothing broadcast. See docs/KAT-EMBEDDED-DRAWER-UTXO-SWAPS-2026-12-14.md.
@@ -75,7 +94,9 @@ cross-repo copy in `RTBNXH/KAT-Five-Guardians`.
 4. Visit https://8ie8ieengine.xyz or
    https://rtbnxh.github.io/KAT-Five-Guardians/, click **Connect
    Wallet**, then approve in the extension popup. Signing requests
-   (`kat_signPsbt` only — no blind signing) are approved in the popup.
+   (`kat_signPsbt` / `kat_signMarketPsbt` structured packets only —
+   no blind signing; MARKET list/buy/cancel is packet v4, testnet
+   only, see provider/PROVIDER-API.md) are approved in the popup.
 
 ### Terminal way (power users)
 ```sh

@@ -364,6 +364,18 @@ export function prepareTransferPsbt(fields, signer) {
 
 export async function signTransferPsbt(fields, signer) {
   const info = prepareTransferPsbt(fields, signer);
+  return signKeyPathTx(fields, signer, {
+    phase: 'transfer', action: 'transfer',
+    destination: info.destination, amountSat: info.amountSat,
+    vsize: info.vsize, feeSat: info.feeSat,
+    feeRateSatPerVb: info.feeRateSatPerVb });
+}
+
+// Shared key-path Taproot signing for transfer (v3) and rune
+// transfer (v5): every input is the signer's own tkat1p UTXO
+// (checked by the prepare step), outputs may include OP_RETURN.
+async function signKeyPathTx(fields, signer, extra) {
+  const info = extra;
   if (typeof signer.signSchnorr !== 'function') {
     throw new Error('FORGE_SIGNER_UNAVAILABLE');
   }
@@ -416,9 +428,71 @@ export async function signTransferPsbt(fields, signer) {
     signedPsbtHex: hexOf(psbt), signedPsbtBase64: base64Of(psbt),
     txHex: hexOf(tx), txid, chainId: 'kat-testnet',
     sighashType: fields.sighashType, testnetOnly: true,
-    phase: 'transfer', action: 'transfer',
-    destination: info.destination, amountSat: info.amountSat,
-    vsize: info.vsize, feeSat: info.feeSat,
-    feeRateSatPerVb: info.feeRateSatPerVb,
+    ...info,
   });
+}
+
+// --- Rune transfer (Send runes), packet v5, TESTNET ONLY ---
+// Inputs: rune-bearing (locked) + cardinal, all the signer's own.
+// Inscribed inputs refused. Destination postage, rune-change and
+// KAT change must match the validated layout; rune-change/change
+// return to the signer. Runestone was re-derived by the barrier.
+export function prepareRuneTransferPsbt(fields, signer) {
+  if (!fields?.runeTransfer || fields.chainId !== 'kat-testnet') {
+    throw new Error('PSBT_RUNE_TRANSFER_TESTNET_ONLY');
+  }
+  if (!signer || !decodeKatTaprootAddress(signer.address ?? '', 'tkat')) {
+    throw new Error('FORGE_SIGNER_UNAVAILABLE');
+  }
+  const rt = fields.runeTransfer;
+  if (!decodeKatTaprootAddress(rt.destination ?? '', 'tkat')) {
+    throw new Error(typeof rt.destination === 'string'
+      && rt.destination.startsWith('kat1')
+      ? 'PSBT_MAINNET_ADDRESS_REJECTED' : 'PSBT_BAD_DESTINATION');
+  }
+  for (const i of fields.inputs) {
+    if (i.address !== signer.address) throw new Error('PSBT_INPUT_NOT_OWNED');
+    if (i.inscribed) throw new Error('PSBT_PROTECTED_INPUT');
+  }
+  if (!fields.inputs.some((i) => i.locked)) {
+    throw new Error('PSBT_NO_RUNE_INPUT');
+  }
+  const roles = fields.outputs.map((o) => o.role).join(',');
+  if (!['opreturn,destination', 'opreturn,destination,change',
+        'opreturn,destination,rune-change',
+        'opreturn,destination,rune-change,change'].includes(roles)) {
+    throw new Error('PSBT_BAD_RUNE_TRANSFER_OUTPUTS');
+  }
+  const dest = fields.outputs[1];
+  if (dest.address !== rt.destination
+      || dest.amountSat !== FORGE_POSTAGE_SAT) {
+    throw new Error('PSBT_DESTINATION_MISMATCH');
+  }
+  for (const o of fields.outputs) {
+    if ((o.role === 'rune-change' || o.role === 'change')
+        && o.address !== signer.address) {
+      throw new Error('PSBT_CHANGE_NOT_OWNED');
+    }
+  }
+  const inSum = fields.inputs.reduce((n, i) => n + i.amountSat, 0);
+  const outSum = fields.outputs.reduce((n, o) => n + o.amountSat, 0);
+  if (inSum !== outSum + fields.feeSat) throw new Error('PSBT_VALUE_MISMATCH');
+  const vsize = forgeKeyPathVsize({ inputCount: fields.inputs.length,
+    outputs: fields.outputs, sighashType: fields.sighashType });
+  if (fields.feeSat !== exactFeeSat(vsize, rt.feeRateSatPerVb)) {
+    throw new Error('PSBT_FEE_MISMATCH');
+  }
+  return Object.freeze({
+    phase: 'rune-transfer', action: 'rune-transfer',
+    runeId: rt.runeId, amount: rt.amount, name: rt.name ?? null,
+    destination: rt.destination,
+    feeRateSatPerVb: rt.feeRateSatPerVb, vsize, feeSat: fields.feeSat,
+    changeSat: fields.changeSat ?? 0,
+    runeChangeSat: rt.runeChangeSat ?? 0,
+  });
+}
+
+export async function signRuneTransferPsbt(fields, signer) {
+  const info = prepareRuneTransferPsbt(fields, signer);
+  return signKeyPathTx(fields, signer, { ...info });
 }
