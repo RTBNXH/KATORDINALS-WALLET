@@ -1,7 +1,8 @@
 // KATORDINALS popup: real BIP39/BIP86 KAT setup + dashboard/settings.
 // Secrets exist only in this extension page during setup/view, or in the
 // background vault. Nothing secret is logged or sent to a web page.
-import { generateMnemonic, validateMnemonic, normalizeMnemonic, diagnoseMnemonic, katAddressesForMnemonic, parseKatPath, parseBip86Path, walletNetworkAddresses } from './src/kat-core.js';
+import { generateMnemonic, validateMnemonic, normalizeMnemonic, diagnoseMnemonic, katAddressesForMnemonic, parseKatPath, parseBip86Path, bip86Path, walletNetworkAddresses } from './src/kat-core.js';
+import { buildRestorePreview } from './src/restore-accounts.js';
 import { bootRoute } from './src/vault-lifecycle.js';
 import { fetchGatewayState, fetchGatewayPortfolio, formatKat } from './src/gateway.js';
 import { UI_NETWORKS, uiNetwork, normalizeUiNetwork } from './src/networks.js';
@@ -13,6 +14,7 @@ import { formatRuneDisplayAmount } from './src/transfer.js';
 const $=(id)=>document.getElementById(id);
 const send=(msg)=>new Promise((resolve)=>chrome.runtime.sendMessage(msg,(r)=>resolve(chrome.runtime.lastError?{ok:false,error:'UNAUTHORIZED'}:r)));
 let state=null, screen='welcome', currentRequestId=null, currentConsentId=null;
+let restoreSelection=null, restorePreview=null;
 let draftPhrase='', verifyPositions=[], selectedNetwork='katTest', importMode='phrase', discoveryStart=0;
 const trunc=(a)=>a&&a.length>18?a.slice(0,10)+'…'+a.slice(-6):(a||'UNKNOWN');
 function setStatus(t){$('status').textContent=t;}
@@ -126,6 +128,41 @@ async function switchUiNetwork(id){
     +(r.result?.cancelledDrafts?.length?' — in-progress send cancelled by the switch.':''));
   await refresh();
 }
+// --- KAT account switcher (hotfix 0.5.1) ---
+// Both derivations of the seed are always available; the switcher
+// picks the ACTIVE one (address, balance, portfolio, signing path).
+// The background stores the choice as a prefs override and rebuilds
+// the signer — the encrypted material is never rewritten.
+async function switchKatAccount(coinType){
+  const r=await send({type:'KAT_UI_SET_KAT_ACCOUNT',coinType});
+  if(!r?.ok){setStatus('Account switch failed closed: '+(r?.error||'UNAUTHORIZED'));await refresh();return;}
+  setStatus(coinType===3001
+    ?'KAT account: LEGACY coin 3001 active — sending now signs from '+bip86Path(3001,state?.wallet?.account??0)+'.'
+    :'KAT account: PRIMARY coin 1 active — sending now signs from '+bip86Path(1,state?.wallet?.account??0)+'.');
+  await refresh();
+}
+function renderKatAccountSwitch(){
+  const coin=state?.wallet?.katCoin;
+  for(const id of ['kat-account-switch','settings-kat-account-switch']){
+    const box=$(id); if(!box)continue;
+    if(!coin){box.replaceChildren();continue;}
+    const rows=[
+      {coinType:3001,data:coin.legacy,label:'LEGACY coin 3001 — pre-update extension address'},
+      {coinType:1,data:coin.primary,label:'PRIMARY coin 1 — new standard'}];
+    box.replaceChildren(...rows.map(({coinType,data,label})=>{
+      const b=document.createElement('button');b.type='button';
+      const active=coin.activeCoinType===coinType;
+      b.className='option'+(active?' selected':'');
+      const t=document.createElement('b');
+      t.textContent=label+(active?' · ACTIVE':'');
+      const s=document.createElement('span');s.className='mono';
+      s.textContent=(data?.address||'UNKNOWN')+' · '+(data?.path||'');
+      b.append(t,s);
+      if(!active)b.onclick=()=>switchKatAccount(coinType);
+      return b;
+    }));
+  }
+}
 function renderDashboard(){
   const w=state?.wallet; if(!w)return;
   $('account-pill').textContent=`Wallet 1 / Account ${(w.account??0)+1}${w.kind==='legacy-recovery-code'?' · Legacy':''}`;
@@ -145,13 +182,16 @@ function renderDashboard(){
   const coinText=coin
     ?(coin.activeCoinType===1
       ?'KAT address: PRIMARY coin 1 · '+coin.primary.path
-        +' · Legacy coin 3001 address also derived for detection: '+trunc(coin.legacy.address)
+        +' · Legacy coin 3001 address also derived: '+trunc(coin.legacy.address)
+        +' — switch accounts below or in Settings.'
       :'KAT address: LEGACY coin 3001 · '+coin.legacy.path
         +' (this vault predates coin 1 — kept, labelled, not switched)'
-        +' · Primary coin 1 address: '+trunc(coin.primary.address))
+        +' · Primary coin 1 address: '+trunc(coin.primary.address)
+        +' — switch accounts below or in Settings.')
     :'';
   const cn=$('kat-coin-note'); if(cn){cn.hidden=!coinText;cn.textContent=coinText;}
   const scn=$('settings-coin-note'); if(scn)scn.textContent=coinText;
+  renderKatAccountSwitch();
   const btcAddr=w.btcTest?.address||'UNKNOWN';
   $('btc-address').textContent=trunc(btcAddr); $('btc-receive-full').textContent=btcAddr;
   if(ui==='btcTest')refreshBtc();
@@ -728,9 +768,65 @@ $('import-tab-phrase').onclick=()=>setImportMode('phrase');
 $('import-tab-key').onclick=()=>setImportMode('key');
 $('import-tab-legacy').onclick=()=>setImportMode('legacy');
 $('import-preset').onchange=()=>{
+  invalidateRestorePicker();
   if($('import-preset').value==='kat')$('import-path').value="m/86'/1'/0'/0/0";
   if($('import-preset').value==='legacy')$('import-path').value="m/86'/3001'/0'/0/0";
 };
+// --- Restore account picker (hotfix 0.5.1) ---
+// A restored phrase has TWO KAT testnet accounts (legacy coin 3001
+// + primary coin 1). Before the vault is created, both are derived
+// locally and checked against the gateway, and the user picks —
+// the funded one is pre-selected, LEGACY 3001 when neither is
+// funded or the gateway is unreachable (UNKNOWN, never shown as 0).
+function invalidateRestorePicker(){
+  restoreSelection=null; restorePreview=null;
+  const picker=$('restore-picker'); if(picker)picker.hidden=true;
+}
+function drawRestoreAccounts(){
+  const box=$('restore-accounts'); if(!box||!restorePreview)return;
+  box.replaceChildren(...restorePreview.accounts.map((a)=>{
+    const b=document.createElement('button');b.type='button';
+    b.className='option'+(restoreSelection===a.coinType?' selected':'');
+    const t=document.createElement('b');
+    t.textContent=a.label+(restorePreview.defaultCoinType===a.coinType?' · suggested':'');
+    const addr=document.createElement('span');addr.className='mono';
+    addr.textContent=(a.address||'UNKNOWN')+' · '+(a.path||'');
+    const bal=document.createElement('span');
+    bal.textContent=a.known
+      ?(formatKat(a.balanceKat)??'balance UNKNOWN')+' · '
+        +(a.inscriptionCount??'UNKNOWN')+' inscription(s) · '
+        +(a.runeCount??'UNKNOWN')+' rune balance(s)'
+      :'Balance UNKNOWN — gateway unreachable (not zero)';
+    b.append(t,addr,bal);
+    b.onclick=()=>{restoreSelection=a.coinType;
+      $('import-path').value=a.path;drawRestoreAccounts();
+      setStatus('Account selected: '+a.label+'. Press Import wallet to finish.');};
+    return b;
+  }));
+}
+async function renderRestorePicker(phrase,parsed){
+  setStatus('Checking both accounts for this phrase against the gateway…');
+  $('import-finish').disabled=true;$('import-finish').textContent='Checking accounts…';
+  try{
+    const addrs=await walletNetworkAddresses(phrase,{
+      passphrase:$('import-bip39-pass').value,
+      account:parsed.account,change:parsed.change,index:parsed.index});
+    const [legacyPf,primaryPf]=await Promise.all([
+      fetchGatewayPortfolio({address:addrs.katTestLegacy.address}).catch(()=>null),
+      fetchGatewayPortfolio({address:addrs.katTestPrimary.address}).catch(()=>null)]);
+    restorePreview=buildRestorePreview({addresses:addrs,
+      portfolios:{katTestLegacy:legacyPf,katTestPrimary:primaryPf}});
+    restoreSelection=restorePreview.defaultCoinType;
+    const chosen=restorePreview.accounts.find((a)=>a.coinType===restoreSelection);
+    if(chosen)$('import-path').value=chosen.path;
+    drawRestoreAccounts();
+    $('restore-picker').hidden=false;
+    $('restore-picker').scrollIntoView({block:'nearest'});
+    setStatus('Pick your account above — the funded one is pre-selected — then press Import wallet to finish.');
+  }finally{
+    $('import-finish').disabled=false;$('import-finish').textContent='Import wallet';
+  }
+}
 async function renderDiscovery(){
   const phrase=normalizeMnemonic($('import-phrase').value);
   const diag=await diagnoseMnemonic(phrase);
@@ -777,6 +873,19 @@ $('import-finish').onclick=async()=>{
     const diag=await diagnoseMnemonic(phrase);
     if(!diag.ok){formError('import-error',diag.message,'import-phrase');return;}
     let parsed;try{parsed=parseBip86Path($('import-path').value);}catch(e){formError('import-error','Derivation path must be a BIP86 path with coin 1 (primary) or coin 3001 (legacy).','import-path');return;}
+    // Restore picker gate (0.5.1): with the untouched default path
+    // and no account picked yet, show the two-account picker FIRST
+    // — a restored wallet must land on the account the user had.
+    // An explicit advanced path (legacy preset / custom / discovery
+    // choice) is already the user's choice and imports directly.
+    if($('import-network').value==='katTest'&&restoreSelection===null
+      &&parsed.path==="m/86'/1'/0'/0/0"){
+      await renderRestorePicker(phrase,parsed);return;
+    }
+    if(restoreSelection!==null){
+      parsed={...parsed,coinType:restoreSelection,
+        path:bip86Path(restoreSelection,parsed.account,parsed.change,parsed.index)};
+    }
     setStatus('Importing — encrypting vault, this can take a few seconds…');
     $('import-finish').disabled=true;$('import-finish').textContent='Importing…';
     r=await send({type:'KAT_UI_IMPORT',passphrase:$('import-pass').value,mnemonic:phrase,
@@ -785,6 +894,7 @@ $('import-finish').onclick=async()=>{
     $('import-finish').disabled=false;$('import-finish').textContent='Import wallet';
   }
   if(!r?.ok){formError('import-error','Import failed: '+(r?.error||'UNAUTHORIZED')+'. Nothing was changed and your entries are still here — fix the item above and press Import wallet again.');return;}
+  invalidateRestorePicker();
   $('import-phrase').value='';$('import-bip39-pass').value='';$('legacy-code').value='';
   $('import-pass').value='';$('import-pass2').value='';
   setStatus('Wallet imported.');await refresh();show('dashboard');
@@ -792,6 +902,7 @@ $('import-finish').onclick=async()=>{
 // Live phrase check while typing/pasting (count + validity, no words echoed).
 let phraseHintTimer=null;
 $('import-phrase').addEventListener('input',()=>{
+  invalidateRestorePicker();
   clearTimeout(phraseHintTimer);
   phraseHintTimer=setTimeout(async()=>{
     const hint=$('import-phrase-hint');if(!hint)return;

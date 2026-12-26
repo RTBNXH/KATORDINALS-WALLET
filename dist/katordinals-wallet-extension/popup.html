@@ -98,6 +98,11 @@
           <label>Network<select id="import-network"><option value="katTest">KAT Testnet (tkat1…)</option><option value="katRegtest">KAT Regtest (bcrt1…)</option></select></label>
         </details>
         <p id="import-phrase-hint" class="hint" aria-live="polite">12 or 24 words. Numbered lists and commas are OK.</p>
+        <div id="restore-picker" hidden>
+          <h3>Which account is yours?</h3>
+          <p class="hint">This phrase has two KAT testnet accounts. Wallets made before the 2026-12-26 update used the LEGACY coin 3001 address — if you are restoring an existing wallet, that is almost certainly your account. Balances are checked live against the gateway; UNKNOWN means the gateway did not answer, not zero.</p>
+          <div id="restore-accounts"></div>
+        </div>
         <button id="import-discover" class="secondary">Preview accounts</button>
         <div id="discovery"></div>
         <button id="import-scan-more" class="ghost" hidden>Scan more addresses</button>
@@ -137,6 +142,7 @@
       <canvas id="receive-qr" width="196" height="196" hidden></canvas>
       <p class="hint" id="receive-note" hidden>Share this tkat1 testnet address to receive KAT testnet coins (no value). Faucet: 8ie8ieengine.xyz → More → Testnet Faucet.</p>
       <p class="hint" id="kat-coin-note" hidden></p>
+      <div id="kat-account-switch"></div>
     </div>
     <div id="send-panel" class="card" hidden>
       <h3 id="send-title">Send KAT testnet</h3>
@@ -251,6 +257,9 @@
       <label>KAT chain (derivation)<select id="settings-network"><option value="katTest">KAT Testnet (tkat1…)</option><option value="katRegtest">KAT Regtest (bcrt1…)</option></select></label>
       <p class="hint">Wallet network (KAT Testnet / Bitcoin Testnet / locked mainnets) is switched from the network pill at the top of the Wallet tab — the same Select Network list on every surface.</p>
       <p class="hint" id="settings-coin-note"></p>
+      <h3>KAT account</h3>
+      <p class="hint">Both accounts come from your one recovery phrase. LEGACY coin 3001 is the address wallets used before the 2026-12-26 update; PRIMARY coin 1 is the new standard. Switching changes the active address, balance and signing path — nothing is moved on-chain.</p>
+      <div id="settings-kat-account-switch"></div>
       <label>Account<select id="settings-account"><option value="0">Account 1</option><option value="1">Account 2</option><option value="2">Account 3</option></select></label>
       <button id="settings-apply" class="primary">Apply network/account</button>
       <h3>Address type</h3>

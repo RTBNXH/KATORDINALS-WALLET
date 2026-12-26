@@ -1,6 +1,6 @@
 {
   "name": "katordinals-wallet-extension",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "manifestVersion": 3,
   "network": "testnet/regtest only",
   "realFunds": false,
@@ -16,8 +16,8 @@
     },
     {
       "path": "background.js",
-      "bytes": 66402,
-      "sha256": "8f9ff78402f472a5726c0af1639b5af8c23f552ec79694fdba415fb091732d40"
+      "bytes": 68737,
+      "sha256": "23d13af679d07de3f429e910b80cd2c682a2697df6d8f0ac16052f0da1dcbe3b"
     },
     {
       "path": "content-bridge.js",
@@ -72,7 +72,7 @@
     {
       "path": "manifest.json",
       "bytes": 1901,
-      "sha256": "2c76d6daa2a6404d4da15648492af7e5e9766e90d28367ccdd335db5634889f0"
+      "sha256": "c60d49ef0005457bb193d13e6bad86f8e9a272d7993a52c5b7d5e8ca43128589"
     },
     {
       "path": "popup.css",
@@ -81,13 +81,13 @@
     },
     {
       "path": "popup.html",
-      "bytes": 22993,
-      "sha256": "d4a467f169e9ab4690dd507915a2596693acae56f3350cd1811b6d8162a64897"
+      "bytes": 23868,
+      "sha256": "09fe3bd15277f1ed804e535a17a4da137c46ecd2e7311173011343a169c317c8"
     },
     {
       "path": "popup.js",
-      "bytes": 72605,
-      "sha256": "bd21207e6efc927d32a1ce9159688e031f7098e5ba325d07c133770003b6b8ec"
+      "bytes": 78359,
+      "sha256": "dce082df8324552ce6fc7bbeadaad4b505700e07d07edaf5f6ce43ad3dbabc2e"
     },
     {
       "path": "src/btc-send.js",
@@ -165,6 +165,11 @@
       "sha256": "6801b3b46f18bb7dbdd4000b57bd7c06f0218ea020000bb8c91259a4d5398d79"
     },
     {
+      "path": "src/restore-accounts.js",
+      "bytes": 3502,
+      "sha256": "408f9f945a78b4c88b286bc2e255ed5f77ad6901e9e71d6eef8ca6eca6f2d668"
+    },
+    {
       "path": "src/transfer.js",
       "bytes": 19601,
       "sha256": "fa5fc4c3ff841af5652b3d56fa05d6e61863357c02e4e7023f2bb6c2fbd45cf2"
@@ -182,7 +187,7 @@
   ],
   "zip": {
     "file": "katordinals-wallet-extension.zip",
-    "bytes": 577035,
-    "sha256": "cbac5dce33923bfa7268e0eb5cde93f2c0862f06f2c0a61f89c6613c92b90c79"
+    "bytes": 589839,
+    "sha256": "a8e488a000799d481f7866b8e61559e7614499bf269c51fd263bdf41cfaacb35"
   }
 }
