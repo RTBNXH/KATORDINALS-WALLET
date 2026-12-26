@@ -1,6 +1,6 @@
 {
   "name": "katordinals-wallet-extension",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "manifestVersion": 3,
   "network": "testnet/regtest only",
   "realFunds": false,
@@ -16,13 +16,13 @@
     },
     {
       "path": "background.js",
-      "bytes": 18446,
-      "sha256": "eea4bd1bc2f29b4e9c0aef7a6d85f89a381760b7ab66e844210591e2eb4a8723"
+      "bytes": 66402,
+      "sha256": "8f9ff78402f472a5726c0af1639b5af8c23f552ec79694fdba415fb091732d40"
     },
     {
       "path": "content-bridge.js",
-      "bytes": 8540,
-      "sha256": "cbabc255e51c899c5dc43a2bf69b7975e535c5a9924a276bb9b86b9c59b5bc17"
+      "bytes": 10441,
+      "sha256": "46635211f1f6b18b519e72c53d95a044297abba2a1270873ce06a3f21ff6355a"
     },
     {
       "path": "core/src/bytes.js",
@@ -30,9 +30,14 @@
       "sha256": "8a5c83767a865280ac620912eeab63bf24bc25313ff67ddc047940f72567f9ad"
     },
     {
+      "path": "core/src/kat-utxo-swaps.js",
+      "bytes": 19148,
+      "sha256": "51108e90fd3a974a4836967f4530631506af77219824657a6af2361da6df193a"
+    },
+    {
       "path": "core/src/keystore-unlock.js",
-      "bytes": 7820,
-      "sha256": "c5353f52ae983f0ba26a095fb911d476db83f8798c4850c1d889f8b7a99f3c54"
+      "bytes": 9155,
+      "sha256": "3c5515a7e26580f93d5b6fc6da20d0b9bc498f54479046107e46fe0e99a9d3bb"
     },
     {
       "path": "core/src/vault-storage.js",
@@ -61,43 +66,83 @@
     },
     {
       "path": "inpage.js",
-      "bytes": 9843,
-      "sha256": "fc9dc4d625b62202d794eeb411bec2d756025bf607bb42f8f91f395e199376ab"
+      "bytes": 12381,
+      "sha256": "57bcf11db9a7bb117e9d144dbea78e989e186d03f915f6759052ce26c8c3092e"
     },
     {
       "path": "manifest.json",
-      "bytes": 1437,
-      "sha256": "0bcb678d4223cacf7288c6315fc4f4f96ac204cfc403904490af3a415db92b5b"
+      "bytes": 1901,
+      "sha256": "2c76d6daa2a6404d4da15648492af7e5e9766e90d28367ccdd335db5634889f0"
     },
     {
       "path": "popup.css",
-      "bytes": 4421,
-      "sha256": "a1798e407b22cb7b82fab62730379e3e92782931fdf0c5ba31aba6296d4739a0"
+      "bytes": 7506,
+      "sha256": "d306e59dea2a0485aaf798712339d1606f2d9eee3ae2ceb807c7eb0ab111aace"
     },
     {
       "path": "popup.html",
-      "bytes": 12567,
-      "sha256": "6ad7e05a13bcee5a03932979b7d140ce84ca101407cb75620881aa2259277936"
+      "bytes": 22993,
+      "sha256": "d4a467f169e9ab4690dd507915a2596693acae56f3350cd1811b6d8162a64897"
     },
     {
       "path": "popup.js",
-      "bytes": 16384,
-      "sha256": "8b8e7bcae7db8a314bc02d8ff47710b10fd8d97d633b649b1ef280a49b33a986"
+      "bytes": 72605,
+      "sha256": "bd21207e6efc927d32a1ce9159688e031f7098e5ba325d07c133770003b6b8ec"
+    },
+    {
+      "path": "src/btc-send.js",
+      "bytes": 9348,
+      "sha256": "5e75ba22673640a9b70d6e2c3bf898b8e783756a560f9dbcd049f3f1044e1b9b"
+    },
+    {
+      "path": "src/esplora.js",
+      "bytes": 8048,
+      "sha256": "37772971bb3b3b79cd64a4165ed7d303dc71e4420dfbf7988b30eb11da2ce07a"
+    },
+    {
+      "path": "src/forge-inscription.js",
+      "bytes": 16297,
+      "sha256": "bd3d1057176ad01cfcb2b326a88b49a83ec5adaf13010bba9ddd3af6b2331a97"
+    },
+    {
+      "path": "src/forge-psbt.js",
+      "bytes": 24029,
+      "sha256": "89fcb4801e07c274f27cd85354a1653407eba18a6c4337ad706c640799849c73"
+    },
+    {
+      "path": "src/forge-runes.js",
+      "bytes": 16305,
+      "sha256": "7288c6ee40b197ef1d3a63a513df88af4c1c6e8ca165ceb763c4dd9b587989ad"
+    },
+    {
+      "path": "src/gateway.js",
+      "bytes": 22550,
+      "sha256": "3031054a0e78753f214d67d33d7ce3dc9ba2ce8dc13f26d767bfb8037511c00d"
     },
     {
       "path": "src/handshake.js",
-      "bytes": 14475,
-      "sha256": "f15ee24411df172d3b1075fbe4c1c4081095c809e410c4d5016d482d2e98bc3c"
+      "bytes": 15652,
+      "sha256": "e259f7f008c6d1cce2f955c28d5e94f68513fa683ee4f72ce68777fdb3f1063a"
     },
     {
       "path": "src/ipc.js",
-      "bytes": 2537,
-      "sha256": "e300145910db802f1fb8ba0006aeff3dde0efa1c451f550519add5e031f5141c"
+      "bytes": 2939,
+      "sha256": "3099f666b55649412dc65628289e2d6460266af8be412f9d1546e8e8fc09464a"
     },
     {
       "path": "src/kat-core.js",
-      "bytes": 20872,
-      "sha256": "28cf5d3fdb67bc4e9a73c2916683e5ce08ec83000161b41dea7fd94f27b48fb4"
+      "bytes": 35025,
+      "sha256": "574d9ba674c67ad4d7a670542c1e628d5d9a44d8c7d113035ea354a1dd27fdcb"
+    },
+    {
+      "path": "src/market-psbt.js",
+      "bytes": 16801,
+      "sha256": "d7c35dadd0e77bbf1164738c20715d243369e917a88adbe0d55f2ecb52c3228b"
+    },
+    {
+      "path": "src/networks.js",
+      "bytes": 3838,
+      "sha256": "5eef47c14f6efd4fd21afb0b25d235b6abf60d2c317bb69b7e247b4c6ae3b0ab"
     },
     {
       "path": "src/origin.js",
@@ -105,19 +150,39 @@
       "sha256": "c9a6e21946d1f9ecd99c31a84bc3e2ff3b8334e7eb5f1abae0dd1d076d963232"
     },
     {
+      "path": "src/preview.js",
+      "bytes": 5910,
+      "sha256": "57169f335283bf2985b422a775975015e278af574d05bf33b516b921d4abd38e"
+    },
+    {
       "path": "src/psbt-packet.js",
-      "bytes": 4132,
-      "sha256": "50a56a202296e68508e0fd89a9e239f206cc2b2ff6b181caab5f4eebda8eaa1f"
+      "bytes": 54572,
+      "sha256": "b3b0a050fb37543abc6eb2e668591c6be1e8a11029515724160b6cd3a4d11278"
+    },
+    {
+      "path": "src/qrcode.js",
+      "bytes": 9104,
+      "sha256": "6801b3b46f18bb7dbdd4000b57bd7c06f0218ea020000bb8c91259a4d5398d79"
+    },
+    {
+      "path": "src/transfer.js",
+      "bytes": 19601,
+      "sha256": "fa5fc4c3ff841af5652b3d56fa05d6e61863357c02e4e7023f2bb6c2fbd45cf2"
+    },
+    {
+      "path": "src/vault-lifecycle.js",
+      "bytes": 10951,
+      "sha256": "1a4eada145d7415ba2dd2b06c72faa6e69dadbbcb96d4186bf591b5eaab22eb8"
     },
     {
       "path": "src/vault.js",
-      "bytes": 6262,
-      "sha256": "ce17a52d25d1b11c73e75f5c8141a7c78f04c7b27f15e9db502b1c140604b79b"
+      "bytes": 30182,
+      "sha256": "21e011196b88772c5ebe0de092bf58622878dc0a4e543da22ee391b5c94a2dab"
     }
   ],
   "zip": {
     "file": "katordinals-wallet-extension.zip",
-    "bytes": 176903,
-    "sha256": "d9e258cae577151376d47a0e3fd4e369b242f3b51d091a029ae989369039e3c7"
+    "bytes": 577035,
+    "sha256": "cbac5dce33923bfa7268e0eb5cde93f2c0862f06f2c0a61f89c6613c92b90c79"
   }
 }

@@ -3,7 +3,7 @@ body{width:360px;min-height:600px}.app{padding:16px 16px 84px}
 .topbar{display:flex;justify-content:space-between;align-items:center;gap:10px}.brand{display:flex;gap:10px;align-items:center}.brand img{width:40px;height:40px;border-radius:10px}
 h1{font-size:17px;letter-spacing:.08em;margin:0}h2{font-size:21px;margin:4px 0 10px}h3{font-size:15px;margin:18px 0 8px}
 p{color:#d4d4d4;line-height:1.45}.brand p,.hint,.label{color:#a3a3a3;font-size:12px;margin:2px 0}.badge{color:#f59e0b;border:1px solid #7c4a03;border-radius:999px;padding:4px 8px;font-size:10px;font-weight:800}
-.status{background:#1a1a1a;border:1px solid #2a2a2a;border-radius:12px;padding:10px 12px;font-size:13px}
+.status{position:sticky;top:8px;z-index:20;background:#1a1a1a;box-shadow:0 4px 16px rgba(0,0,0,.5);border:1px solid #2a2a2a;border-radius:12px;padding:10px 12px;font-size:13px}
 .card{background:#1a1a1a;border:1px solid #2a2a2a;border-radius:12px;padding:16px;margin:14px 0}.hero{text-align:center}.hero-icon{width:92px;height:92px;border-radius:22px}
 button{width:100%;min-height:46px;border-radius:12px;border:1px solid #2a2a2a;margin:7px 0;padding:11px 14px;font-weight:750;cursor:pointer;background:#262626;color:#fff}
 button.primary{background:#f59e0b;color:#0f0f0f;border-color:#f59e0b}button.primary:hover{background:#d97706}button.secondary{background:#1a1a1a}button.ghost{background:transparent;color:#a3a3a3;border-color:transparent}
@@ -20,3 +20,39 @@ label{display:block;color:#a3a3a3;font-size:13px;margin:12px 0}input,textarea,se
 #bottom-nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:#141414;border-top:1px solid #2a2a2a;padding:8px 10px}#bottom-nav button{margin:0;background:transparent;border:0;color:#a3a3a3}#bottom-nav button.on{color:#f59e0b}
 details{margin:12px 0}summary{cursor:pointer;color:#f59e0b;font-weight:700}
 .badge.ok{color:#10b981;border-color:#065f46}.perms{list-style:none;padding:0;margin:10px 0}.perms li{padding:7px 0 7px 26px;position:relative;color:#d4d4d4;font-size:13px;line-height:1.45}.perms li.yes:before{content:'✓';position:absolute;left:2px;color:#10b981;font-weight:800}.perms li.no:before{content:'✗';position:absolute;left:2px;color:#ef4444;font-weight:800}.breakdown{background:#0f0f0f;border:1px solid #2a2a2a;border-radius:10px;padding:10px 12px;margin:8px 0}.breakdown .label{margin-top:6px}.breakdown p{margin:3px 0;font-size:13px}
+#lock-now{width:auto;min-height:36px;padding:7px 12px;margin:0}
+#pending-badge{border:1px solid #7c4a03;border-radius:10px;padding:10px 12px}
+/* Side panel / sidebar: fluid width instead of fixed popup width. */
+@media (min-width:400px){body{width:auto;min-width:320px}}
+.form-error{color:#fecaca;background:#3b1111;border:1px solid #7f1d1d;border-radius:10px;padding:10px 12px;font-size:13px;font-weight:700}
+.field-bad{border-color:#ef4444!important;outline:2px solid rgba(239,68,68,.4)}
+/* Assets / Inscriptions / Runes / Activity (live portfolio) */
+.asset-tabs button{font-size:12px;padding:11px 4px}
+#asset-panel{white-space:normal}
+.asset-head{color:#f59e0b;font-weight:800;font-size:12px;letter-spacing:.06em;text-transform:uppercase;margin:12px 0 6px}
+.asset-head:first-child{margin-top:0}
+.asset-row{background:#0f0f0f;border:1px solid #2a2a2a;border-radius:10px;padding:10px 12px;margin:8px 0}
+.asset-row b{display:block;color:#fff;font-size:14px;word-break:break-all}
+.asset-row span{display:block;color:#a3a3a3;font-size:12px;margin-top:4px;line-height:1.5;word-break:break-all}
+.asset-empty{color:#a3a3a3;font-size:13px;line-height:1.5}
+/* Inscription/rune previews */
+.tile-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px;margin:8px 0}
+.tile{background:#0f0f0f;border:1px solid #2a2a2a;border-radius:10px;padding:6px;margin:0;text-align:left;min-height:0}
+.tile:hover{border-color:#f59e0b}
+.tile .preview-box{aspect-ratio:1;display:flex;align-items:center;justify-content:center;background:#050505;border-radius:8px;overflow:hidden;color:#a3a3a3;font-size:11px;text-align:center;padding:4px}
+.tile img,.tile iframe,.tile video{width:100%;height:100%;object-fit:contain;border:0;background:#050505}
+.tile iframe{pointer-events:none}
+.tile .tile-name{display:block;color:#fff;font-size:11px;margin-top:6px;word-break:break-all}
+.tile .tile-sub{display:block;color:#a3a3a3;font-size:10px;margin-top:2px;word-break:break-all}
+.rune-symbol{font-size:40px;color:#f59e0b;font-weight:850}
+.preview-detail{background:#0f0f0f;border:1px solid #f59e0b;border-radius:10px;padding:10px;margin:8px 0}
+.preview-detail .preview-box{height:300px;display:flex;align-items:center;justify-content:center;background:#050505;border-radius:8px;overflow:hidden;color:#a3a3a3}
+.preview-detail img,.preview-detail iframe,.preview-detail video{width:100%;height:100%;object-fit:contain;border:0;background:#050505}
+.preview-detail pre{white-space:pre-wrap;word-break:break-word;overflow:auto;max-height:300px;width:100%;margin:0;padding:8px;font-size:12px;color:#e5e5e5}
+.tile pre{white-space:pre-wrap;word-break:break-word;overflow:hidden;font-size:9px;margin:0;color:#d4d4d4;text-align:left}
+
+/* Network selector + Receive QR (2026-12-26) */
+#network-list .option{margin:8px 0}
+#network-list .option:disabled{opacity:.55;cursor:not-allowed}
+#receive-qr,#btc-qr{background:#fff;border-radius:10px;margin:10px auto;display:block;padding:0}
+#receive-qr[hidden],#btc-qr[hidden]{display:none}

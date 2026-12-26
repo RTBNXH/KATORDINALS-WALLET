@@ -6,6 +6,7 @@
   <header class="topbar">
     <div class="brand"><img src="icons/icon-48.png" alt=""><div><h1>KATORDINALS</h1><p>Wallet · pre-audit testnet/regtest</p></div></div>
     <span class="badge">NO REAL FUNDS</span>
+    <button id="lock-now" class="secondary" hidden>Lock Now</button>
   </header>
   <p id="status" class="status" aria-live="polite">Loading…</p>
 
@@ -24,10 +25,17 @@
 
   <section id="screen-unlock" class="screen" hidden>
     <div class="card"><h2>Welcome back</h2><p>Unlock your existing wallet. Updating the extension does not erase it.</p>
+      <p id="pending-badge" class="warn" hidden></p>
       <label>Password<input id="unlock-pass" type="password" autocomplete="current-password"></label>
       <button id="unlock" class="primary">Unlock</button>
       <button id="unlock-import" class="secondary">Import a different wallet</button>
       <p class="hint">Forgot the password? Support cannot recover it. Import again with your recovery phrase.</p>
+    </div>
+    <div class="card">
+      <h2>Connected sites</h2>
+      <p class="hint">Disconnecting revokes a site immediately and never requires unlocking. A disconnected site must reconnect with your approval.</p>
+      <div id="connected-sites-locked"></div>
+      <button id="disconnect-all-locked" class="danger">Disconnect All Sites</button>
     </div>
   </section>
 
@@ -39,6 +47,7 @@
       <div class="strength"><span id="strength-bar"></span></div><p id="strength-text" class="hint">Use 12+ characters.</p>
       <label>Confirm password<input id="create-pass2" type="password" autocomplete="new-password"></label>
       <label class="check"><input id="create-local-ack" type="checkbox"> I understand passwords are stored locally and cannot be recovered by support.</label>
+      <p id="create-pass-error" class="form-error" role="alert" hidden></p>
       <button id="create-next-1" class="primary">Continue</button>
     </div>
     <div id="create-step-2" class="card" hidden>
@@ -66,6 +75,7 @@
       <label class="check"><input class="safety" type="checkbox"> Inscription/Rune UTXOs are protected assets; ordinary sends must never spend them as plain KAT.</label>
       <label class="check"><input class="safety" type="checkbox"> This is pre-audit testnet/regtest software and I will not fund it with real money.</label>
       <label class="check" id="create-replace-row" hidden><input id="create-replace" type="checkbox"> Replace the existing wallet on this device. I saved its recovery material.</label>
+      <p id="create-error" class="form-error" role="alert" hidden></p>
       <button id="create-finish" class="primary">Create wallet</button>
     </div>
     <button class="ghost back-home">Back</button>
@@ -82,11 +92,12 @@
       <div id="import-phrase-pane">
         <label>Secret recovery phrase (12 or 24 words)<textarea id="import-phrase" rows="4" autocomplete="off" spellcheck="false" placeholder="word1 word2 …"></textarea></label>
         <details><summary>Advanced derivation settings</summary>
-          <label>Preset<select id="import-preset"><option value="kat">KAT standard</option><option value="custom">Custom HdPath</option></select></label>
-          <label>Derivation path<input id="import-path" class="mono" value="m/86'/3001'/0'/0/0" spellcheck="false"></label>
+          <label>Preset<select id="import-preset"><option value="kat">KAT primary (coin 1)</option><option value="legacy">KAT legacy (coin 3001, pre-2026-12-26 wallets)</option><option value="custom">Custom HdPath</option></select></label>
+          <label>Derivation path<input id="import-path" class="mono" value="m/86'/1'/0'/0/0" spellcheck="false"></label>
           <label>Optional BIP39 passphrase<input id="import-bip39-pass" type="password" autocomplete="off"></label>
           <label>Network<select id="import-network"><option value="katTest">KAT Testnet (tkat1…)</option><option value="katRegtest">KAT Regtest (bcrt1…)</option></select></label>
         </details>
+        <p id="import-phrase-hint" class="hint" aria-live="polite">12 or 24 words. Numbered lists and commas are OK.</p>
         <button id="import-discover" class="secondary">Preview accounts</button>
         <div id="discovery"></div>
         <button id="import-scan-more" class="ghost" hidden>Scan more addresses</button>
@@ -100,6 +111,7 @@
       <label>Confirm password<input id="import-pass2" type="password" autocomplete="new-password"></label>
       <label class="check"><input id="import-local-ack" type="checkbox"> I understand passwords are stored locally and cannot be recovered by support.</label>
       <label class="check" id="import-replace-row" hidden><input id="import-replace" type="checkbox"> Replace the existing wallet on this device. I saved its recovery material.</label>
+      <p id="import-error" class="form-error" role="alert" hidden></p>
       <button id="import-finish" class="primary">Import wallet</button>
     </div>
     <button class="ghost back-home">Back</button>
@@ -108,34 +120,137 @@
   <section id="screen-dashboard" class="screen" hidden>
     <div class="dash-head">
       <button id="account-pill" class="pill">Wallet 1 / Account 1</button>
-      <select id="network-pill" aria-label="Network">
-        <option value="katTest">Testnet</option><option value="katRegtest">Regtest</option>
-      </select>
+      <button id="network-pill" class="pill" aria-label="Select network">KAT Testnet ▾</button>
     </div>
+    <div id="kat-view">
     <div class="card hero-balance">
-      <p class="label">Total balance</p><div class="balance">0.00000000 KAT</div><p class="label">Testnet starting balance — gateway not connected, no amount beyond zero claimed.</p>
-      <p class="hint">No gateway/bridge balance is connected in the extension, so no amount is invented.</p>
+      <p class="label">Total balance</p><div class="balance" id="dash-balance">UNKNOWN</div><p class="label" id="dash-balance-label">Testnet balance UNKNOWN — connecting to the read-only gateway…</p>
+      <p class="hint" id="dash-gateway-status">Height UNKNOWN · Mempool UNKNOWN</p>
       <button id="dash-address" class="address mono"></button>
-      <div class="row"><button id="copy-address" class="secondary">Copy</button><button class="secondary" disabled>QR unavailable</button></div>
+      <div class="row"><button id="copy-address" class="secondary">Copy</button><button id="show-qr" class="secondary">QR</button></div>
       <div class="quick">
         <button id="quick-receive" class="primary">Receive</button>
-        <button class="secondary" disabled title="Send needs a connected KAT gateway and audited signing">Send</button>
-        <button class="secondary" disabled title="UTXO management needs a connected indexer">UTXO Manage</button>
+        <button id="quick-send" class="primary">Send</button>
+        <button id="quick-portfolio" class="secondary">Portfolio</button>
       </div>
       <p id="receive-full" class="mono addr-full" hidden></p>
+      <canvas id="receive-qr" width="196" height="196" hidden></canvas>
+      <p class="hint" id="receive-note" hidden>Share this tkat1 testnet address to receive KAT testnet coins (no value). Faucet: 8ie8ieengine.xyz → More → Testnet Faucet.</p>
+      <p class="hint" id="kat-coin-note" hidden></p>
     </div>
-    <div class="segmented">
-      <button class="asset-tab on" data-tab="tokens">Tokens</button>
-      <button class="asset-tab" data-tab="collectibles">Collectibles</button>
+    <div id="send-panel" class="card" hidden>
+      <h3 id="send-title">Send KAT testnet</h3>
+      <p class="steps" id="send-step-label">Step 1 of 3 — Enter</p>
+      <p class="hint" id="send-hint">tkat1p destinations only — mainnet kat1 is rejected. Inscription/rune UTXOs are protected and never spent as plain KAT. You review and approve the exact fee, then sign on a separate screen.</p>
+      <div id="send-form">
+      <label>Asset<select id="send-asset">
+        <option value="kat" selected>KAT (testnet)</option>
+        <option value="rune">Runes</option>
+      </select></label>
+      <label id="send-rune-row" hidden>Rune<select id="send-rune"></select></label>
+      <label>Destination address<input id="send-destination" class="mono" autocomplete="off" spellcheck="false" placeholder="tkat1p…"></label>
+      <label><span id="send-amount-label">Amount (KAT)</span><input id="send-amount" inputmode="decimal" autocomplete="off" placeholder="1.5"></label>
+      <label>Fee rate (sat/vB)<select id="send-fee-rate">
+        <option value="1" selected>Economy · 1 sat/vB</option>
+        <option value="2">Normal · 2 sat/vB</option>
+        <option value="5">Fast · 5 sat/vB</option>
+      </select></label>
+      </div>
+      <div id="send-review-step" hidden>
+        <p class="label">Review &amp; approve — nothing is signed yet</p>
+        <p id="send-review" class="mono" aria-live="polite"></p>
+      </div>
+      <div id="send-sign-step" hidden>
+        <p class="label">Signature — signing broadcasts this exact transaction</p>
+        <p id="send-signature" class="mono" aria-live="polite"></p>
+      </div>
+      <p id="send-error" class="form-error" role="alert" hidden></p>
+      <div class="row">
+        <button id="send-prepare" class="primary">Review send</button>
+        <button id="send-approve" class="primary" hidden>Approve</button>
+        <button id="send-back" class="secondary" hidden>Back</button>
+        <button id="send-confirm" class="primary" hidden>Sign &amp; broadcast</button>
+        <button id="send-cancel" class="secondary">Cancel</button>
+      </div>
+    </div>
+    <div class="segmented asset-tabs">
+      <button class="asset-tab on" data-tab="assets">Assets</button>
+      <button class="asset-tab" data-tab="inscriptions">Inscriptions</button>
+      <button class="asset-tab" data-tab="runes">Runes</button>
       <button class="asset-tab" data-tab="activity">Activity</button>
     </div>
-    <div id="asset-panel" class="card empty">0.00000000 KAT testnet starting balance — gateway not connected, no amount beyond zero claimed.</div>
+    <div id="asset-panel" class="card empty">Testnet balance UNKNOWN — connecting to the read-only gateway. No amount is invented.</div>
+    </div><!-- /kat-view -->
+    <div id="btc-view" hidden>
+      <div class="card hero-balance">
+        <p class="label">Total balance · Bitcoin Testnet</p>
+        <div class="balance" id="btc-balance">UNKNOWN</div>
+        <p class="label" id="btc-balance-label">Bitcoin Testnet balance UNKNOWN — connecting to Esplora…</p>
+        <p class="hint" id="btc-status-line">Height UNKNOWN · Provider UNKNOWN</p>
+        <button id="btc-address" class="address mono"></button>
+        <div class="row"><button id="btc-copy-address" class="secondary">Copy</button><button id="btc-show-qr" class="secondary">QR</button></div>
+        <div class="quick">
+          <button id="btc-receive" class="primary">Receive</button>
+          <button id="btc-send-open" class="primary">Send</button>
+          <button id="btc-explorer" class="secondary">Explorer</button>
+        </div>
+        <p id="btc-receive-full" class="mono addr-full" hidden></p>
+        <canvas id="btc-qr" width="196" height="196" hidden></canvas>
+        <p class="hint" id="btc-receive-note" hidden>Share this tb1p testnet address to receive tBTC (testnet coins have no value). Testnet faucet: mempool.space/testnet → Faucet.</p>
+      </div>
+      <div id="btc-send-panel" class="card" hidden>
+        <h3>Send tBTC (Bitcoin Testnet)</h3>
+        <p class="steps" id="btc-send-step-label">Step 1 of 3 — Enter</p>
+        <p class="hint">tb1p/tb1q destinations only — mainnet bc1 is rejected. Confirmed UTXOs only; KAT UTXOs are never mixed in. Ordinals/Runes on Bitcoin Testnet are UNKNOWN — NOT INDEXED by this wallet, so a plain send cannot see or protect them. Review and approve the exact fee, then sign on a separate screen.</p>
+        <div id="btc-send-form">
+          <label>Destination address<input id="btc-destination" class="mono" autocomplete="off" spellcheck="false" placeholder="tb1p… or tb1q…"></label>
+          <label>Amount (tBTC)<input id="btc-amount" inputmode="decimal" autocomplete="off" placeholder="0.001"></label>
+          <label>Fee rate (sat/vB)<select id="btc-fee-rate">
+            <option value="1" selected>Economy · 1 sat/vB</option>
+            <option value="2">Normal · 2 sat/vB</option>
+            <option value="5">Fast · 5 sat/vB</option>
+          </select></label>
+          <p class="hint" id="btc-fee-estimates">Live fee estimates UNKNOWN — fixed choices above.</p>
+        </div>
+        <div id="btc-send-review-step" hidden>
+          <p class="label">Review &amp; approve — nothing is signed yet</p>
+          <p id="btc-send-review" class="mono" aria-live="polite"></p>
+        </div>
+        <div id="btc-send-sign-step" hidden>
+          <p class="label">Signature — signing broadcasts this exact transaction</p>
+          <p id="btc-send-signature" class="mono" aria-live="polite"></p>
+        </div>
+        <p id="btc-send-error" class="form-error" role="alert" hidden></p>
+        <div class="row">
+          <button id="btc-send-prepare" class="primary">Review send</button>
+          <button id="btc-send-approve" class="primary" hidden>Approve</button>
+          <button id="btc-send-back" class="secondary" hidden>Back</button>
+          <button id="btc-send-confirm" class="primary" hidden>Sign &amp; broadcast</button>
+          <button id="btc-send-cancel" class="secondary">Cancel</button>
+        </div>
+      </div>
+      <div class="card">
+        <p class="asset-head">Assets · Bitcoin Testnet</p>
+        <p class="asset-empty">Ordinals / Runes: UNKNOWN — NOT INDEXED. No Bitcoin Testnet inscription or rune indexer is configured in this wallet, so none are shown, counted, or protected here.</p>
+        <p class="asset-head">History</p>
+        <div id="btc-history"><p class="asset-empty">History UNKNOWN — connecting to Esplora…</p></div>
+      </div>
+    </div><!-- /btc-view -->
+  </section>
+
+  <section id="network-modal" class="card modal" hidden>
+    <h2>Select Network</h2>
+    <p class="hint">Switching swaps the address, balance, assets, history, send rules and explorer for that network. UTXOs are never mixed across networks. Switching cancels any send you are in the middle of.</p>
+    <div id="network-list"></div>
+    <div class="row"><button id="network-close" class="secondary">Close</button></div>
   </section>
 
   <section id="screen-settings" class="screen" hidden>
     <div class="card">
       <h2>Settings</h2>
-      <label>Network<select id="settings-network"><option value="katTest">KAT Testnet (tkat1…)</option><option value="katRegtest">KAT Regtest (bcrt1…)</option></select></label>
+      <label>KAT chain (derivation)<select id="settings-network"><option value="katTest">KAT Testnet (tkat1…)</option><option value="katRegtest">KAT Regtest (bcrt1…)</option></select></label>
+      <p class="hint">Wallet network (KAT Testnet / Bitcoin Testnet / locked mainnets) is switched from the network pill at the top of the Wallet tab — the same Select Network list on every surface.</p>
+      <p class="hint" id="settings-coin-note"></p>
       <label>Account<select id="settings-account"><option value="0">Account 1</option><option value="1">Account 2</option><option value="2">Account 3</option></select></label>
       <button id="settings-apply" class="primary">Apply network/account</button>
       <h3>Address type</h3>
@@ -146,6 +261,28 @@
       <button id="view-phrase" class="secondary">View secret recovery phrase</button>
       <div id="view-phrase-out" class="phrase" hidden></div>
       <button class="secondary" disabled>Export private key — unavailable until audit</button>
+      <h3>Security</h3>
+      <label>Auto-lock<select id="settings-autolock">
+        <option value="0">Immediately when the wallet window closes</option>
+        <option value="1">After 1 minute idle</option>
+        <option value="5">After 5 minutes idle</option>
+        <option value="15">After 15 minutes idle (default)</option>
+        <option value="60">After 60 minutes idle</option>
+        <option value="never">Never</option>
+      </select></label>
+      <p id="autolock-never-warning" class="warn" hidden>WARNING: “Never” keeps the wallet unlocked until you lock it yourself or the computer locks. Anyone with access to this device could approve requests. Not recommended.</p>
+      <p id="autolock-status" class="hint"></p>
+      <p class="hint">Once unlocked, reopening the wallet does not ask for your password again until the auto-lock time above runs out or you lock it. For security the unlocked seed is kept only in memory, never cached in browser storage — if the browser restarts the wallet in the background, it will ask for your password again.</p>
+      <h3>Display</h3>
+      <label>Wallet opens as<select id="settings-display-mode">
+        <option value="popup">Popup (toolbar button)</option>
+        <option value="sidepanel">Side panel / sidebar (stays beside the page)</option>
+      </select></label>
+      <p id="display-mode-status" class="hint">Side panel keeps the wallet open beside the page you are on — review and sign without leaving YouTube or the site. Approvals open in the sidebar too.</p>
+      <button id="open-side-panel" class="secondary">Open side panel now</button>
+      <h3>Connected sites</h3>
+      <div id="connected-sites"></div>
+      <button id="disconnect-all" class="danger">Disconnect All Sites</button>
       <button id="lock" class="danger">Lock wallet</button>
     </div>
   </section>
@@ -157,7 +294,7 @@
     <p id="perm-origin" class="mono hint"></p>
     <p class="label">Requested chains</p><p id="perm-chains" class="mono"></p>
     <ul class="perms">
-      <li class="yes">View your active wallet address and balance (starting balance 0.00000000 KAT testnet — gateway not connected)</li>
+      <li class="yes">View your active wallet address and balance (read live from the testnet gateway; UNKNOWN when it is offline — never invented)</li>
       <li class="yes">Request approval for transactions and signatures</li>
       <li class="no">Cannot move funds without your explicit confirmation in this popup</li>
       <li class="no">Cannot see your recovery phrase, password, or private keys</li>
@@ -166,13 +303,23 @@
     <div class="row"><button id="perm-reject" class="secondary">Reject</button><button id="perm-approve" class="primary">Connect</button></div>
   </section>
   <section id="prompt" class="card modal" hidden>
-    <h2>Review transaction</h2>
-    <p class="label">Requesting site</p><p id="sign-origin" class="mono"></p>
-    <div id="sign-breakdown"></div>
-    <p id="sign-warning" class="warn" hidden></p>
-    <details><summary>Exact packet summary</summary><p id="summary" class="mono"></p></details>
-    <p class="hint">Pre-audit testnet/regtest only. Signature bytes are simulated until external audit — nothing is broadcast.</p>
-    <div class="row"><button id="reject" class="secondary">Reject</button><button id="approve" class="primary">Sign &amp; Confirm</button></div>
+    <h2 id="sign-title">Review transaction</h2>
+    <div id="sign-step-approve">
+      <p class="steps">Step 1 of 2 — Review &amp; approve</p>
+      <p class="label">Requesting site</p><p id="sign-origin" class="mono"></p>
+      <div id="sign-breakdown"></div>
+      <p id="sign-warning" class="warn" hidden></p>
+      <details><summary>Exact packet summary</summary><p id="summary" class="mono"></p></details>
+      <p id="sign-note" class="hint">Pre-audit testnet/regtest only. FORGE approvals are KAT TESTNET ONLY (tkat1) and return a signed PSBT/tx to the requesting site; the wallet does not broadcast. Approving here signs nothing — you sign on the next screen.</p>
+      <div class="row"><button id="reject" class="secondary">Reject</button><button id="approve" class="primary">Approve</button></div>
+    </div>
+    <div id="sign-step-sign" hidden>
+      <p class="steps">Step 2 of 2 — Signature</p>
+      <p class="label">You approved this exact request from</p><p id="sign-origin-2" class="mono"></p>
+      <div id="sign-recap"></div>
+      <p class="warn">Signing is final for this request. Reject or go Back if anything above is not exactly right — nothing has been signed yet.</p>
+      <div class="row"><button id="sign-back" class="secondary">Back</button><button id="sign-reject-2" class="secondary">Reject</button><button id="sign-confirm" class="primary">Sign</button></div>
+    </div>
   </section>
 
   <nav id="bottom-nav" hidden>

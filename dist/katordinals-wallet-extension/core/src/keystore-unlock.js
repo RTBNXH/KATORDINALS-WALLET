@@ -22,8 +22,8 @@ export const PRODUCTION_PBKDF2_ITERATIONS = 600_000;
 if (PRODUCTION_PBKDF2_ITERATIONS !== DEFAULT_PBKDF2_ITERATIONS) {
   throw new Error('KEYSTORE_KDF_PIN_MISMATCH');
 }
-export const DEFAULT_SESSION_TIMEOUT_MS = 5 * 60_000;
-const MAX_SESSION_TIMEOUT_MS = 30 * 60_000;
+export const DEFAULT_SESSION_TIMEOUT_MS = 15 * 60_000; // matches autoLockMinutes pref default
+const MAX_SESSION_TIMEOUT_MS = 60 * 60_000; // largest selectable auto-lock
 
 // Immutable fallback states, same shape discipline as the handshake layer:
 // frozen singletons, no error/stack/trace fields, ever.
@@ -123,7 +123,7 @@ export class KeystoreUnlock {
     if (this.#material) zeroize(this.#material); // replace, never accumulate
     this.#material = dec.material;
     this.#unlocked = true;
-    this.#expiresAt = this.#now() + this.#timeoutMs;
+    this.#expiresAt = this.#timeoutMs === null ? Infinity : this.#now() + this.#timeoutMs;
     this.#armTimer();
     return this.status();
   }
@@ -148,9 +148,13 @@ export class KeystoreUnlock {
   }
 
   // Sole use path for master material. fn receives a COPY (trusted
-  // extension-context signing code only); the copy is zeroized in finally
-  // whether fn returns, throws, or retains the reference. If lock/timeout
-  // lands while fn runs, its result is discarded. Locked use is rejected.
+  // extension-context signing code only); the copy is zeroized whether
+  // fn returns, throws, or retains the reference. A signer/prepare
+  // error does NOT lock the session: a bad packet or a failed sign is
+  // a refused operation, not a reason to demand the password again
+  // (site-triggerable prepare errors must never DoS the unlock).
+  // Only lock/timeout/OS-lock ends the session; if one lands while fn
+  // runs, its result is discarded. Locked use is rejected.
   async withUnlockedMaterial(fn) {
     if (typeof fn !== 'function') return KEYSTORE_UNAUTHORIZED_STATE;
     if (!this.isUnlocked || !this.#material) return KEYSTORE_LOCKED_STATE;
@@ -161,8 +165,10 @@ export class KeystoreUnlock {
       result = await fn(copy);
     } catch {
       zeroize(copy);
-      this.lock(); // signer exception: fail closed, session ends
-      return KEYSTORE_UNAUTHORIZED_STATE;
+      if (generation !== this.#generation || !this.isUnlocked) {
+        return KEYSTORE_LOCKED_STATE;
+      }
+      return KEYSTORE_UNAUTHORIZED_STATE; // session stays unlocked
     }
     zeroize(copy);
     if (generation !== this.#generation || !this.isUnlocked) {
@@ -171,11 +177,32 @@ export class KeystoreUnlock {
     return Object.freeze({ ok: true, result });
   }
 
+  // Auto-lock setting applied by the background lifecycle controller.
+  // timeoutMs null = 'never'/close-based (no time expiry; manual/OS
+  // lock still zeroizes). Finite values are capped at 60 minutes, the
+  // largest selectable auto-lock. Re-arms from the last-activity stamp
+  // so a touch genuinely extends the session.
+  applyAutoLock(timeoutMs, lastActiveAt = this.#now()) {
+    if (timeoutMs !== null
+      && (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > 60 * 60_000)) {
+      return KEYSTORE_UNAUTHORIZED_STATE;
+    }
+    this.#timeoutMs = timeoutMs;
+    if (this.#unlocked) {
+      this.#expiresAt = timeoutMs === null ? Infinity : lastActiveAt + timeoutMs;
+      this.#armTimer();
+    }
+    return this.status();
+  }
+
   #armTimer() {
     if (this.#timer !== null) {
       try { this.#clearTimer(this.#timer); } catch { /* ignore */ }
+      this.#timer = null;
     }
-    this.#timer = this.#setTimer(() => { this.#timer = null; this.lock(); }, this.#timeoutMs);
+    if (this.#timeoutMs === null) return; // never/close-based: no timer
+    const delay = Math.max(0, this.#expiresAt - this.#now());
+    this.#timer = this.#setTimer(() => { this.#timer = null; this.lock(); }, delay);
     if (this.#timer && typeof this.#timer.unref === 'function') this.#timer.unref();
   }
 

@@ -11,20 +11,33 @@
 // from the browser sender and checks the isolated-bridge session.
 //
 // Honest limits (pre-audit, testnet/regtest, no real funds):
+// - signPsbt FORGE v2 packets (etch/inscribe) are KAT TESTNET ONLY:
+//   tkat1p destinations/change, sighash DEFAULT/ALL only, approval
+//   popup shows action/destination/change/inputs/outputs/fee, and
+//   the signed PSBT/txHex resolve only after explicit approval
+//   (reject -> USER_REJECTED). Mainnet kat1 is rejected.
+// - signMarketPsbt (list/buy/cancel) is KAT TESTNET ONLY packet v4:
+//   seller list signs SINGLE|ANYONECANPAY (0x83) committing only to
+//   the price output; buyer signs the completed sale (market fee
+//   exactly ceil(1.5% price) to the wallet-pinned recipient, seller
+//   signature verified in-wallet); cancel signs a canonical BIP340
+//   ownership proof for the seller's own listing. Popup approval
+//   shows asset/price/fee/total. Requires unlocked + connected.
 // - signMessage is LOCKED: blind-signing paths were deleted by design.
 // - sendKat/sendBitcoin are UNAVAILABLE: no gateway/broadcast exists.
 // - getBalance returns UNKNOWN (nulls), never invented numbers.
 // - getNetwork is 'testnet' (default) | 'regtest'; mainnet rejected.
 (() => {
   if (window.katordinals) return;
-  const METHODS = new Set(['kat_getAccounts', 'kat_signPsbt', 'kat_lockStatus',
+  const METHODS = new Set(['kat_getAccounts', 'kat_signPsbt', 'kat_signMarketPsbt', 'kat_lockStatus',
     'kat_getNetwork', 'kat_getBalance', 'kat_disconnect']);
   const CHAINS = Object.freeze(['kat:regtest', 'kat:testnet']);
-  const EVENTS = new Set(['accountsChanged', 'networkChanged']);
+  const EVENTS = new Set(['accountsChanged', 'networkChanged', 'vaultLocked']);
   const MAX_PENDING = 8;
   const pending = new Map();
   const listeners = new Map(); // event -> Set<fn>
   let exposed = false; // true only after consent / session resume
+  let wasExposed = false; // had consent this page load (queue-after-lock)
   window.__katordinalsState = Object.freeze({ state: 'UNAUTHORIZED', authorized: false });
   window.__katordinalsPresent = true; // injected by extension; presence != authorization
   const rid = () => [...crypto.getRandomValues(new Uint8Array(16))]
@@ -41,7 +54,7 @@
     if (d.__katordinalsExpose === true
       && d.origin === window.location.origin
       && Array.isArray(d.chains) && d.chains.every((c) => CHAINS.includes(c))) {
-      exposed = true;
+      exposed = true; wasExposed = true;
       window.__katordinalsState = Object.freeze({ state: 'AUTHORIZED', authorized: true,
         origin: d.origin, chains: Object.freeze([...d.chains]) });
       window.dispatchEvent(new Event('katordinals#initialized'));
@@ -55,12 +68,21 @@
         && d.payload.every((a) => typeof a === 'string')) {
         if (d.payload.length === 0) {
           exposed = false;
+          // Disconnect (not lock): the site is revoked, so the
+          // queue-after-lock PSBT path dies too. Lock keeps wasExposed
+          // so a still-connected site may queue for unlock approval.
+          if (d.locked !== true) wasExposed = false;
           window.__katordinalsState = Object.freeze({ state: 'UNAUTHORIZED', authorized: false });
         }
         emit('accountsChanged', Object.freeze([...d.payload]));
       } else if (d.event === 'networkChanged'
         && ['testnet', 'regtest'].includes(d.payload)) { // mainnet-address-only dropped
         emit('networkChanged', d.payload);
+      } else if (d.event === 'vaultLocked') {
+        exposed = false;
+        window.__katordinalsState = Object.freeze({ state: 'LOCKED', authorized: false });
+        emit('vaultLocked', Object.freeze({ locked: true }));
+        emit('accountsChanged', Object.freeze([]));
       }
       return;
     }
@@ -86,7 +108,12 @@
   });
   function request(method, params) {
     return new Promise((resolve, reject) => {
-      if (!exposed) return reject(new Error('UNAUTHORIZED'));
+      // After a lock, a previously-consented site may still queue one
+      // PSBT for unlock -> popup approval. Never-consented sites and
+      // every other method stay UNAUTHORIZED while locked.
+      if (!exposed && !(method === 'kat_signPsbt' && wasExposed)) {
+        return reject(new Error('UNAUTHORIZED'));
+      }
       if (!METHODS.has(method)) return reject(new Error('WALLET_UNKNOWN_METHOD'));
       if (params !== undefined) {
         if (!params || typeof params !== 'object' || Array.isArray(params)) return reject(new Error('WALLET_BAD_PARAMS'));
@@ -112,7 +139,7 @@
         if (scanErr) return reject(new Error(scanErr));
         let bytes = 0;
         try { bytes = JSON.stringify(params).length; } catch { return reject(new Error('WALLET_UNSERIALIZABLE')); }
-        if (bytes > 16384) return reject(new Error('WALLET_OVERSIZED'));
+        if (bytes > (method === 'kat_signPsbt' || method === 'kat_signMarketPsbt' ? 131072 : 16384)) return reject(new Error('WALLET_OVERSIZED'));
       }
       if (pending.size >= MAX_PENDING) return reject(new Error('WALLET_TOO_MANY_PENDING'));
       const id = rid();
@@ -157,6 +184,7 @@
     },
     getAccounts,
     disconnect: async () => {
+      wasExposed = false; // revoked here: no queue-after-lock either
       if (!exposed) return;
       try { await request('kat_disconnect'); } finally {
         exposed = false;
@@ -172,6 +200,21 @@
     getBalance: () => request('kat_getBalance'),
     lockStatus: () => request('kat_lockStatus'),
     signPsbt: (params) => request('kat_signPsbt', params),
+    // MARKET list/buy/cancel (packet v4, testnet only). nonce and
+    // expiresAt default here (freshness only; background revalidates
+    // expiry <= 10 min and every market field before the popup).
+    signMarketPsbt: (params) => {
+      if (!params || typeof params !== 'object' || Array.isArray(params)) {
+        return Promise.reject(new Error('WALLET_BAD_PARAMS'));
+      }
+      return request('kat_signMarketPsbt', {
+        chainId: 'kat-testnet',
+        nonce: [...crypto.getRandomValues(new Uint8Array(16))]
+          .map((b) => b.toString(16).padStart(2, '0')).join(''),
+        expiresAt: Date.now() + 300000,
+        ...params,
+      });
+    },
     // Locked by design: message signing was deleted as a blind-signing
     // risk. Ownership proof returns only after external audit.
     signMessage: () => Promise.reject(new Error('KAT_SIGN_MESSAGE_LOCKED')),
