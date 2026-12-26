@@ -28,6 +28,6 @@ KS="$ROOT/android/native-shell/debug.keystore"
   -dname "CN=KATORDINALS Debug,O=RTBNXH,C=US" >/dev/null 2>&1
 mkdir -p "$ROOT/android/dist"
 "$BT/apksigner" sign --ks "$KS" --ks-pass pass:android --key-pass pass:android \
-  --out "$ROOT/android/dist/katordinals-wallet-0.4.0-debug.apk" aligned.apk
-"$BT/apksigner" verify --verbose "$ROOT/android/dist/katordinals-wallet-0.4.0-debug.apk" | head -3
+  --out "$ROOT/android/dist/katordinals-wallet-0.5.1-debug.apk" aligned.apk
+"$BT/apksigner" verify --verbose "$ROOT/android/dist/katordinals-wallet-0.5.1-debug.apk" | head -3
 ls -la "$ROOT/android/dist/"

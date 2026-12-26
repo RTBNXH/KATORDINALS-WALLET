@@ -12,7 +12,7 @@ import {
   createChromeStorageLocalAdapter, encryptVaultMaterial, zeroize,
 } from '../core/src/vault-storage.js';
 import { bytesToHex, hexToBytes } from '../core/src/bytes.js';
-import { validateMnemonic, normalizeMnemonic, katAddressesForMnemonic, parseKatPath, parseBip86Path, createKatTestnetTaprootSigner, walletNetworkAddresses, createTaprootSigner } from './src/kat-core.js';
+import { validateMnemonic, normalizeMnemonic, katAddressesForMnemonic, parseKatPath, parseBip86Path, bip86Path, createKatTestnetTaprootSigner, walletNetworkAddresses, createTaprootSigner } from './src/kat-core.js';
 import { normalizeUiNetwork, isSelectableNetwork, uiNetwork } from './src/networks.js';
 import { fetchEsploraAddressState, broadcastEsploraTx } from './src/esplora.js';
 import { buildBtcTestnetSend, signBtcTestnetSend } from './src/btc-send.js';
@@ -62,7 +62,7 @@ const pendingQueue=new PendingRequestQueue();
 const touchDebouncer=createTouchDebouncer({});
 // Separated state: a legacy katMain pref is coerced to KAT Testnet
 // (tkat1, the default) and rewritten; no mainnet state is carried over.
-async function loadPrefs(){try{const o=await chrome.storage.local.get(PREFS_KEY);const v=o?.[PREFS_KEY];const prefs={network:['katTest','katRegtest'].includes(v?.network)?v.network:'katTest',account:Number.isInteger(v?.account)&&v.account>=0&&v.account<1000?v.account:0,autoLockMinutes:normalizeAutoLock(v?.autoLockMinutes),displayMode:normalizeDisplayMode(v?.displayMode),uiNetwork:normalizeUiNetwork(v?.uiNetwork)};autoLockMinutes=prefs.autoLockMinutes;displayMode=prefs.displayMode;if(v&&(v.network!==prefs.network||v.autoLockMinutes!==prefs.autoLockMinutes||v.displayMode!==prefs.displayMode||v.uiNetwork!==prefs.uiNetwork))await chrome.storage.local.set({[PREFS_KEY]:prefs}).catch(()=>{});return prefs;}catch{return {network:'katTest',account:0,autoLockMinutes,displayMode,uiNetwork:'katTest'};}}
+async function loadPrefs(){try{const o=await chrome.storage.local.get(PREFS_KEY);const v=o?.[PREFS_KEY];const prefs={network:['katTest','katRegtest'].includes(v?.network)?v.network:'katTest',account:Number.isInteger(v?.account)&&v.account>=0&&v.account<1000?v.account:0,autoLockMinutes:normalizeAutoLock(v?.autoLockMinutes),displayMode:normalizeDisplayMode(v?.displayMode),uiNetwork:normalizeUiNetwork(v?.uiNetwork),katCoin:[1,3001].includes(v?.katCoin)?v.katCoin:null};autoLockMinutes=prefs.autoLockMinutes;displayMode=prefs.displayMode;if(v&&(v.network!==prefs.network||v.autoLockMinutes!==prefs.autoLockMinutes||v.displayMode!==prefs.displayMode||v.uiNetwork!==prefs.uiNetwork))await chrome.storage.local.set({[PREFS_KEY]:prefs}).catch(()=>{});return prefs;}catch{return {network:'katTest',account:0,autoLockMinutes,displayMode,uiNetwork:'katTest',katCoin:null};}}
 async function savePrefs(patch){const prefs={...(await loadPrefs()),...patch};prefs.autoLockMinutes=normalizeAutoLock(prefs.autoLockMinutes);prefs.displayMode=normalizeDisplayMode(prefs.displayMode);autoLockMinutes=prefs.autoLockMinutes;displayMode=prefs.displayMode;await chrome.storage.local.set({[PREFS_KEY]:prefs});return prefs;}
 // Display mode: 'popup' (toolbar popup) or 'sidepanel' (sidebar stays
 // open beside the page — sign without leaving YouTube/the dApp).
@@ -282,7 +282,13 @@ async function describeMaterial(material) {
       const change = stored?.change ?? 0, index = stored?.index ?? 0;
       const netAddrs = await walletNetworkAddresses(parsed.mnemonic, {
         passphrase: parsed.bip39Passphrase || '', account, change, index });
-      const activeCoin = parsed.coinType === 1 ? 1 : 3001;
+      // Active KAT coin (hotfix 0.5.1): the user's account-switcher
+      // choice in prefs wins over the vault's stored coin type, so a
+      // restored legacy wallet can open on coin 1 (and back) without
+      // rewriting the encrypted material. No pref = the vault's own
+      // coin type: pre-0.5.0 vaults (no coinType) stay legacy 3001,
+      // new vaults stay coin 1 — byte-for-byte as before.
+      const activeCoin = prefs.katCoin ?? (parsed.coinType === 1 ? 1 : 3001);
       const activeKat = activeCoin === 1 ? netAddrs.katTestPrimary : netAddrs.katTestLegacy;
       const out = { kind:'bip39', network, account,
         path: network === 'katTest' ? activeKat.path : addresses[network].path,
@@ -445,22 +451,26 @@ async function saveMaterialAndUnlock({ passphrase, material, replaceExisting }) 
   if (!(await activateSigner())) { lockAll(); return { ok:false, error:'UNLOCK_FAILED' }; }
   return { ok:true, result:{ wallet:walletInfo, testOnly:true } };
 }
-async function createOrImportBip39({ passphrase, mnemonic, bip39Passphrase='', account=0, network='katTest', path=null, replaceExisting }) {
+async function createOrImportBip39({ passphrase, mnemonic, bip39Passphrase='', account=0, network='katTest', path=null, coinType=null, replaceExisting }) {
   const phrase = normalizeMnemonic(mnemonic);
   if (!(await validateMnemonic(phrase))) return { ok:false, error:'INVALID_MNEMONIC' };
   let parsedPath;
   // New wallets default to the coin-1 PRIMARY path. An explicitly
   // supplied coin-3001 path is a legacy import: it is honoured and
   // stored as coinType 3001, so the vault opens on its legacy
-  // address (labelled) instead of being silently switched.
-  try { parsedPath = parseBip86Path(path || `m/86'/1'/${account}'/0/0`); }
+  // address (labelled) instead of being silently switched. The
+  // restore picker (0.5.1) passes coinType when no explicit path is
+  // given — a restored phrase opens on the account the user picked.
+  try { parsedPath = parseBip86Path(path
+    || bip86Path([1,3001].includes(coinType) ? coinType : 1, account)); }
   catch { return { ok:false, error:'BAD_DERIVATION_PATH' }; }
   if (!['katTest','katRegtest'].includes(network)) return { ok:false, error:'BAD_NETWORK' }; // katMain rejected on create/import
   const material = new TextEncoder().encode(JSON.stringify({
     v:2, kind:'bip39', mnemonic:phrase, bip39Passphrase:String(bip39Passphrase||''),
     account:parsedPath.account, network, path:parsedPath.path,
     coinType:parsedPath.coinType }));
-  await savePrefs({ network, account:parsedPath.account });
+  await savePrefs({ network, account:parsedPath.account,
+    katCoin:parsedPath.coinType });
   return saveMaterialAndUnlock({ passphrase, material, replaceExisting });
 }
 async function restoreLegacy({ passphrase, recoveryCodeHex, replaceExisting }) {
@@ -576,6 +586,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         'KAT_UI_DISCONNECT_SITE', 'KAT_UI_RECORD_DESKTOP_SITE',
         'KAT_UI_SEND_PREPARE', 'KAT_UI_SEND_CONFIRM', 'KAT_UI_SEND_CANCEL',
         'KAT_UI_SET_UI_NETWORK',
+        'KAT_UI_SET_KAT_ACCOUNT',
         'KAT_UI_BTC_SEND_PREPARE', 'KAT_UI_BTC_SEND_CONFIRM', 'KAT_UI_BTC_SEND_CANCEL',
         'KAT_UI_MARKET_PREPARE', 'KAT_UI_MARKET_CONFIRM', 'KAT_UI_MARKET_CANCEL'];
       if (msg && uiTypes.includes(msg.type)) {
@@ -721,6 +732,34 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             return sendResponse({ ok:true, result:{ uiNetwork: msg.uiNetwork,
               changed, cancelledDrafts,
               network: uiNetwork(msg.uiNetwork) } });
+          }
+          case 'KAT_UI_SET_KAT_ACCOUNT': {
+            // KAT account switcher (hotfix 0.5.1): both derivations
+            // of the vault's seed always exist (coin 1 primary +
+            // coin 3001 legacy); the switcher picks which one is
+            // ACTIVE — address, balance, portfolio and the signing
+            // path all follow it. Stored as a prefs override, so
+            // the encrypted material is never rewritten and a
+            // pre-0.5.0 vault keeps working byte-for-byte. Signer
+            // is rebuilt exactly like a prefs change.
+            if (vault.locked || !walletInfo || walletInfo.kind !== 'bip39'
+                || !walletInfo.katCoin) {
+              return sendResponse({ ok:false, error:'VAULT_LOCKED' });
+            }
+            if (![1, 3001].includes(msg.coinType)) {
+              return sendResponse({ ok:false, error:'BAD_COIN_TYPE' });
+            }
+            if (msg.coinType === walletInfo.katCoin.activeCoinType) {
+              return sendResponse({ ok:true, result:{ wallet:walletInfo,
+                changed:false } });
+            }
+            await savePrefs({ katCoin: msg.coinType });
+            vault.lock(); // signer swap; sessions survive
+            if (!(await activateSigner())) { lockAll(); return sendResponse({ ok:false, error:'UNLOCK_FAILED' }); }
+            notifyTabs('accountsChanged', [walletInfo.addresses[walletInfo.network]]);
+            touchSession(true);
+            return sendResponse({ ok:true, result:{ wallet:walletInfo,
+              changed:true } });
           }
           case 'KAT_UI_BTC_SEND_PREPARE': {
             // Bitcoin Testnet send: build from LIVE Esplora UTXOs
