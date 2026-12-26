@@ -3,6 +3,14 @@
 // Pure JS + WebCrypto. No Buffer, no WASM, no mock derivation, no logging.
 // TESTNET default (tkat1); regtest explicit local only. No katMain:
 // mainnet is not derived, displayed, or carried in separated test state.
+// Coin types (2026-12-26 network-selector work): KAT testnet PRIMARY
+// is BIP86 coin type 1 (same path shape as the web wallet / paper
+// wallet, tkat1p). Coin type 3001 is the LEGACY testnet derivation
+// every vault created before this change used — it is detected,
+// scanned and labelled, never silently switched: an existing vault
+// keeps unlocking to its legacy 3001 address, a new vault's primary
+// address is coin 1. Mainnet coin 3001 (kat1) is NOT derived here.
+export const KAT_COIN_TYPES = Object.freeze({ primary: 1, legacy: 3001 });
 export const KAT_NETWORKS = {
   katTest:{id:'katTest',label:'KAT Testnet',hrp:'tkat',coinType:3001},
   katRegtest:{id:'katRegtest',label:'KAT Regtest',hrp:'bcrt',coinType:3001},
@@ -142,6 +150,76 @@ export async function deriveKatTaproot(seed,{network='katTest',account=0,change=
   node.priv.fill(0); node.chain.fill(0); tweak.fill(0);
   return {address,path:parsed.path,network:net.id,account:parsed.account,change:parsed.change,index:parsed.index};
 }
+// --- Generic BIP86 derivation (network selector, 2026-12-26) ---
+// One derivation core for every LIVE test network the selector
+// offers: KAT Testnet primary (tkat, coin 1), KAT Testnet legacy
+// (tkat, coin 3001, detection only for existing vaults) and Bitcoin
+// Testnet (tb, coin 1). Mainnet HRPs ('kat', 'bc') are refused by
+// construction — the allowlist below has no mainnet entry.
+export const TAPROOT_DERIVATIONS = Object.freeze({
+  katTestPrimary: Object.freeze({ hrp: 'tkat', coinType: 1 }),
+  katTestLegacy: Object.freeze({ hrp: 'tkat', coinType: 3001 }),
+  btcTest: Object.freeze({ hrp: 'tb', coinType: 1 }),
+});
+export function parseBip86Path(path){
+  const m=String(path||'').trim()
+    .match(/^m\/86'\/(\d+)'\/(\d+)'\/([01])\/(\d+)$/);
+  if(!m) throw new Error('BAD_BIP86_PATH');
+  const coinType=Number(m[1]),account=Number(m[2]),
+    change=Number(m[3]),index=Number(m[4]);
+  if(![1,3001].includes(coinType)) throw new Error('BAD_BIP86_COIN_TYPE');
+  if(account>=0x80000000||index>=0x80000000) throw new Error('DERIVATION_INDEX_TOO_LARGE');
+  return {coinType,account,change,index,
+    path:`m/86'/${coinType}'/${account}'/${change}/${index}`};
+}
+export function bip86Path(coinType,account=0,change=0,index=0){
+  return `m/86'/${coinType}'/${account}'/${change}/${index}`;
+}
+async function deriveNodePath(seed,indices){
+  const I=await hmac(enc.encode('Bitcoin seed'),seed);
+  let node={priv:I.slice(0,32),chain:I.slice(32)}; I.fill(0);
+  for(const idx of indices){
+    const next=await ckdPriv(node,idx);
+    node.priv.fill(0); node.chain.fill(0); node=next;
+  }
+  return node;
+}
+export async function deriveTaprootAddress(seed,{hrp,coinType,account=0,change=0,index=0}={}){
+  const spec=Object.values(TAPROOT_DERIVATIONS)
+    .find((d)=>d.hrp===hrp&&d.coinType===coinType);
+  if(!spec) throw new Error('DERIVATION_NOT_ALLOWED');
+  const node=await deriveNodePath(seed,
+    [86+0x80000000,coinType+0x80000000,account+0x80000000,change,index]);
+  try{
+    const internal=pointMul(bytesToBig(node.priv));
+    const xonly=bigToBytes(internal.x);
+    const tweak=await taggedHash('TapTweak',xonly);
+    const tweaked=pointAdd(internal.y%2n===0n?internal
+      :{x:internal.x,y:P-internal.y},pointMul(bytesToBig(tweak)));
+    tweak.fill(0);
+    return { address: bech32mEncode(hrp,1,bigToBytes(tweaked.x)),
+      path: bip86Path(coinType,account,change,index), hrp, coinType,
+      account, change, index };
+  } finally { node.priv.fill(0); node.chain.fill(0); }
+}
+// Every address the network selector can show for one phrase:
+// KAT primary (coin 1), KAT legacy (coin 3001, detection/label) and
+// Bitcoin Testnet (tb, coin 1). No mainnet address is derived.
+export async function walletNetworkAddresses(mnemonic,
+  {passphrase='',account=0,change=0,index=0}={}){
+  if(!(await validateMnemonic(mnemonic))) throw new Error('INVALID_MNEMONIC');
+  const seed=await mnemonicToSeed(mnemonic,passphrase);
+  try{
+    const [primary,legacy,btcTest]=await Promise.all([
+      deriveTaprootAddress(seed,{...TAPROOT_DERIVATIONS.katTestPrimary,account,change,index}),
+      deriveTaprootAddress(seed,{...TAPROOT_DERIVATIONS.katTestLegacy,account,change,index}),
+      deriveTaprootAddress(seed,{...TAPROOT_DERIVATIONS.btcTest,account,change,index}),
+    ]);
+    return Object.freeze({ katTestPrimary: primary,
+      katTestLegacy: legacy, btcTest });
+  } finally { seed.fill(0); }
+}
+
 // --- BIP340 Schnorr (Taproot key-path) ---
 // The tweaked private key never leaves this closure: callers get the
 // testnet address, the internal x-only key (public, for PSBT
@@ -244,6 +322,56 @@ export async function createKatTestnetTaprootSigner(mnemonic,{passphrase='',acco
     let destroyed=false;
     return Object.freeze({
       address, network:'katTest', path:parsed.path,
+      internalKeyHex:hexOf(xonly), outputKeyHex:hexOf(outputKey),
+      signSchnorr:async(msg32)=>{
+        if(destroyed) throw new Error('SIGNER_DESTROYED');
+        if(!(msg32 instanceof Uint8Array)||msg32.length!==32) throw new Error('BAD_SIGHASH');
+        return schnorrSign(tweakedPriv,outputKey,msg32);
+      },
+      signSchnorrInternal:async(msg32)=>{
+        if(destroyed) throw new Error('SIGNER_DESTROYED');
+        if(!(msg32 instanceof Uint8Array)||msg32.length!==32) throw new Error('BAD_SIGHASH');
+        return schnorrSign(internalPriv,xonly,msg32);
+      },
+      destroy:()=>{destroyed=true;tweakedPriv.fill(0);internalPriv.fill(0);},
+    });
+  } finally {
+    seed.fill(0);
+    if(node){node.priv.fill(0);node.chain.fill(0);}
+  }
+}
+// Generic Taproot key-path signer for the LIVE test networks
+// (network selector): KAT Testnet primary coin 1 (tkat) and Bitcoin
+// Testnet coin 1 (tb). Same closure-only rule as the KAT signer:
+// the tweaked private key never leaves this closure, there is no
+// key/seed export, destroy() zeroizes. Mainnet HRPs are refused —
+// TAPROOT_DERIVATIONS has no mainnet entry, so no mainnet signer
+// can be constructed. Legacy coin 3001 signing stays on
+// createKatTestnetTaprootSigner above (existing vaults, unchanged).
+export async function createTaprootSigner(mnemonic,
+  {passphrase='',derivation='btcTest',account=0,change=0,index=0}={}){
+  const spec=TAPROOT_DERIVATIONS[derivation];
+  if(!spec) throw new Error('DERIVATION_NOT_ALLOWED');
+  if(!(await validateMnemonic(mnemonic))) throw new Error('INVALID_MNEMONIC');
+  const seed=await mnemonicToSeed(mnemonic,passphrase);
+  let node=null;
+  try{
+    node=await deriveNodePath(seed,
+      [86+0x80000000,spec.coinType+0x80000000,account+0x80000000,change,index]);
+    const internal=pointMul(bytesToBig(node.priv));
+    const xonly=bigToBytes(internal.x);
+    const tweak=await taggedHash('TapTweak',xonly);
+    const d0=internal.y%2n===0n?bytesToBig(node.priv):N-bytesToBig(node.priv);
+    let tweakedPriv=bigToBytes(mod(d0+bytesToBig(tweak),N)); tweak.fill(0);
+    const outputPoint=pointMul(bytesToBig(tweakedPriv));
+    if(outputPoint.y&1n) tweakedPriv=bigToBytes(N-bytesToBig(tweakedPriv));
+    const outputKey=bigToBytes(outputPoint.x);
+    const address=bech32mEncode(spec.hrp,1,outputKey);
+    const internalPriv=bigToBytes(d0);
+    let destroyed=false;
+    return Object.freeze({
+      address, derivation, hrp:spec.hrp, coinType:spec.coinType,
+      path:bip86Path(spec.coinType,account,change,index),
       internalKeyHex:hexOf(xonly), outputKeyHex:hexOf(outputKey),
       signSchnorr:async(msg32)=>{
         if(destroyed) throw new Error('SIGNER_DESTROYED');

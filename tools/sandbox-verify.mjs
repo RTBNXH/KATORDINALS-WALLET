@@ -38,6 +38,12 @@ export async function runSandboxVerification() {
   // --- chrome.* stub: one background listener, per-context senders ---
   const storage = new Map();
   const sessionStorage = new Map();
+  // Legacy sealed unlocked-session record from older builds: the
+  // worker must wipe it on start and never recreate it (no seed
+  // caching in chrome.storage.session).
+  sessionStorage.set('katordinals.sessionVault.v1',
+    { v: 1, kind: 'kat-session-vault', data: 'LEGACY-SEALED' });
+  const alarms = new Map();
   let bgListener = null;
   const bridgeListeners = [];
   const deliver = (msg, sender, cb) => {
@@ -60,6 +66,12 @@ export async function runSandboxVerification() {
     tabs: { sendMessage: async (tabId, msg) => {
       for (const fn of bridgeListeners) fn(structuredClone(msg), { id: EXT_ID }, () => {});
     } },
+    alarms: {
+      create: (name, info) => { alarms.set(name, info); },
+      clear: (name) => { alarms.delete(name); },
+      onAlarm: { addListener: () => {} },
+    },
+    idle: { onStateChanged: { addListener: () => {} } },
     storage: { local: {
       get: async (k) => ({ [k]: storage.get(k) }),
       set: async (obj) => { for (const [k, v] of Object.entries(obj)) storage.set(k, v); },
@@ -67,6 +79,7 @@ export async function runSandboxVerification() {
       get: async (k) => ({ [k]: sessionStorage.get(k) }),
       set: async (obj) => { for (const [k, v] of Object.entries(obj)) sessionStorage.set(k, v); },
       remove: async (k) => { sessionStorage.delete(k); },
+      clear: async () => { sessionStorage.clear(); },
       setAccessLevel: async () => {},
     } },
   });
@@ -76,6 +89,8 @@ export async function runSandboxVerification() {
   await import(pathToFileURL(join(pkg, 'background.js')).href
     + '?sandbox=' + Date.now());
   check('background listener registered', typeof bgListener === 'function');
+  check('legacy sealed session record wiped on worker start, never read',
+    !sessionStorage.has('katordinals.sessionVault.v1'));
 
   // --- page + isolated bridge: separate vm globals, shared postMessage ---
   const listeners = { page: [], bridge: [] };
@@ -230,20 +245,28 @@ export async function runSandboxVerification() {
   // kat_signPsbt: packet -> pending -> popup summary -> approve.
   const packet = { version: 1, chainId: 'kat-regtest',
     inputs: [{ txid: 'a'.repeat(64), vout: 0, amountSat: 50000 }],
-    outputs: [{ address: 'kat1testsandboxdest000000', amountSat: 49000 }],
+    outputs: [{ address: 'bcrt1testsandboxdest000000', amountSat: 49000 }],
     feeSat: 1000, nonce: 'sandbox-nonce-0001', expiresAt: Date.now() + 60000 };
-  const pending = await windows.page.cat.signPsbt({ packet });
-  check('signPsbt pending user confirmation, summary from packet',
-    pending.status === 'PENDING_USER_CONFIRMATION'
-    && pending.summary.includes('49000') && pending.summary.includes('Fee: 1000'));
+  // signPsbt resolves only after explicit popup approval (signed
+  // result delivery); before that it stays pending and signs nothing.
+  const pendingP = windows.page.cat.signPsbt({ packet });
   await until(() => { popupTick(); return els.prompt.hidden === false; },
     'sign prompt in popup');
   check('popup summary matches packet (origin + amount + fee)',
     els.summary.textContent.includes(ORIGIN)
     && els.summary.textContent.includes('49000')
+    && els.summary.textContent.includes('Fee: 1000')
     && els['sign-origin'].textContent === ORIGIN
     && els['sign-warning'].hidden === true);
+  // Two-step: Approve advances to Signature and signs nothing yet.
   els.approve.click();
+  check('approve step signs nothing, signature step shown',
+    els['sign-step-sign'].hidden === false
+    && els['sign-step-approve'].hidden === true);
+  els['sign-confirm'].click();
+  const pending = await pendingP;
+  check('signPsbt signature delivered only after approve + sign',
+    typeof pending.signature === 'string' && pending.signature.startsWith('SIMULATED-'));
   await until(() => { popupTick(); return els.prompt.hidden === true; },
     'prompt consumed after approve');
   // Replay of the same nonce is rejected after approval burned it.
@@ -255,15 +278,18 @@ export async function runSandboxVerification() {
   // Inscribed UTXO in inputs -> red warning in approval, then reject.
   const packet2 = { version: 1, chainId: 'kat-regtest',
     inputs: [{ txid: 'b'.repeat(64), vout: 1, amountSat: 20000, inscribed: true }],
-    outputs: [{ address: 'kat1testsandboxdest000000', amountSat: 19500 }],
+    outputs: [{ address: 'bcrt1testsandboxdest000000', amountSat: 19500 }],
     feeSat: 500, nonce: 'sandbox-nonce-0002', expiresAt: Date.now() + 60000 };
-  await windows.page.cat.signPsbt({ packet: packet2 });
+  const rejectedP = windows.page.cat.signPsbt({ packet: packet2 })
+    .then(() => 'SIGNED', (e) => e.message);
   await until(() => { popupTick(); return els.prompt.hidden === false; },
     'inscribed sign prompt in popup');
   check('inscribed UTXO warning shown before signing',
     els['sign-warning'].hidden === false
     && /inscribed\/locked UTXO/.test(els['sign-warning'].textContent));
   els.reject.click();
+  check('reject delivers USER_REJECTED and signs nothing',
+    await rejectedP === 'USER_REJECTED');
   await until(() => { popupTick(); return els.prompt.hidden === true; },
     'inscribed prompt rejected');
 
@@ -272,8 +298,10 @@ export async function runSandboxVerification() {
   const onAccounts = (a) => events.push(['accountsChanged', a]);
   windows.page.cat.on('accountsChanged', onAccounts);
   windows.page.cat.on('networkChanged', (n) => events.push(['networkChanged', n]));
-  els['network-pill'].value = 'katRegtest';
-  els['network-pill'].onchange();
+  // KAT chain switch lives in Settings since the header pill became
+  // the cross-network selector (2026-12-26): drive the real controls.
+  els['settings-network'].value = 'katRegtest';
+  els['settings-apply'].onclick();
   await until(() => events.some(([e]) => e === 'networkChanged'), 'networkChanged event');
   check('network/account switch events reach the page',
     events.some(([e, v]) => e === 'networkChanged' && v === 'regtest')
@@ -363,7 +391,7 @@ export async function runSandboxVerification() {
     'page LOCKED before queued psbt');
   const packet3 = { version: 1, chainId: 'kat-regtest',
     inputs: [{ txid: 'c'.repeat(64), vout: 0, amountSat: 30000 }],
-    outputs: [{ address: 'kat1testsandboxdest000000', amountSat: 29500 }],
+    outputs: [{ address: 'bcrt1testsandboxdest000000', amountSat: 29500 }],
     feeSat: 500, nonce: 'sandbox-nonce-0003', expiresAt: Date.now() + 60000 };
   const queuedSign = windows.page.cat.signPsbt({ packet: packet3 });
   await until(() => { popupTick(); return els['pending-badge'].hidden === false; },
@@ -379,6 +407,7 @@ export async function runSandboxVerification() {
     els.summary.textContent.includes('29500')
     && els['sign-origin'].textContent === ORIGIN);
   els.approve.click();
+  els['sign-confirm'].click();
   const queuedResult = await queuedSign;
   check('queued PSBT signature delivered to dApp after unlock + approve',
     typeof queuedResult.signature === 'string'
@@ -396,6 +425,35 @@ export async function runSandboxVerification() {
     (await windows.page.cat.getAccounts()).length === 0
     && (await ui({ type: 'KAT_UI_STATE' })).result.connectedSites.length === 0
     && (await ui({ type: 'KAT_UI_STATE' })).result.unlocked === true);
+
+  // Unlock persistence WITHOUT seed caching: while unlocked there is
+  // NO sealed record / seed in session storage (bridge ids only);
+  // the idle auto-lock deadline is armed via chrome.alarms at the
+  // autoLockMinutes pref (15 default, restored above); side panel
+  // setting fails closed where chrome.sidePanel is absent (this stub).
+  check('no seed/material cached in session storage while unlocked',
+    !sessionStorage.has('katordinals.sessionVault.v1')
+    && ![...sessionStorage.values()].some((v) =>
+      JSON.stringify(v).includes('abandon')
+      || JSON.stringify(v).includes('sandbox-passphrase')));
+  const alarm = alarms.get('VAULT_AUTO_LOCK');
+  check('chrome.alarms auto-lock deadline armed ~15m from last touch',
+    !!alarm && alarm.when > Date.now() + 14 * 60_000
+    && alarm.when <= Date.now() + 15 * 60_000 + 5_000);
+  check('autoLockMinutes pref is 15 (default restored)',
+    (await ui({ type: 'KAT_UI_STATE' })).result.autoLockMinutes === 15
+    && storage.get('katordinals.prefs.v1').autoLockMinutes === 15);
+  const dmBad = await ui({ type: 'KAT_UI_SET_DISPLAY_MODE', displayMode: 'sidepanel' });
+  check('sidepanel fails closed when unsupported, popup mode ok',
+    dmBad.ok === false && dmBad.error === 'SIDEPANEL_UNSUPPORTED'
+    && (await ui({ type: 'KAT_UI_SET_DISPLAY_MODE', displayMode: 'popup' })).ok === true
+    && (await ui({ type: 'KAT_UI_STATE' })).result.displayMode === 'popup');
+  els.lock.click();
+  await until(() => els.status.textContent.startsWith('Locked'), 'final locked');
+  check('manual lock: no session record, alarm cleared, locked',
+    !sessionStorage.has('katordinals.sessionVault.v1')
+    && !alarms.has('VAULT_AUTO_LOCK')
+    && (await ui({ type: 'KAT_UI_STATE' })).result.unlocked === false);
 
   return { ok: true, mode: 'vm-dom-stub (headless Chromium BLOCKED on this machine)',
     checks, passed: checks.filter((c) => c.pass).length };

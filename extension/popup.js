@@ -1,9 +1,12 @@
 // KATORDINALS popup: real BIP39/BIP86 KAT setup + dashboard/settings.
 // Secrets exist only in this extension page during setup/view, or in the
 // background vault. Nothing secret is logged or sent to a web page.
-import { generateMnemonic, validateMnemonic, normalizeMnemonic, diagnoseMnemonic, katAddressesForMnemonic, parseKatPath } from './src/kat-core.js';
+import { generateMnemonic, validateMnemonic, normalizeMnemonic, diagnoseMnemonic, katAddressesForMnemonic, parseKatPath, parseBip86Path, walletNetworkAddresses } from './src/kat-core.js';
 import { bootRoute } from './src/vault-lifecycle.js';
 import { fetchGatewayState, fetchGatewayPortfolio, formatKat } from './src/gateway.js';
+import { UI_NETWORKS, uiNetwork, normalizeUiNetwork } from './src/networks.js';
+import { fetchEsploraAddressState, fetchEsploraFeeEstimates } from './src/esplora.js';
+import qrcode from './src/qrcode.js';
 import { fetchInscriptionContent, sandboxHtml, classifyContent, runePreview }
   from './src/preview.js';
 import { formatRuneDisplayAmount } from './src/transfer.js';
@@ -53,7 +56,11 @@ function phraseGrid(el,phrase){
 }
 async function renderAddressOptions(){
   const addrs=await katAddressesForMnemonic(draftPhrase,{account:0});
-  const labels={katTest:'Taproot Testnet (tkat1…) — default',katRegtest:'Taproot Regtest — local development only'};
+  // New wallets open on the coin-1 PRIMARY KAT testnet address;
+  // the regtest preview keeps the original derivation map.
+  const netAddrs=await walletNetworkAddresses(draftPhrase,{account:0});
+  addrs.katTest={address:netAddrs.katTestPrimary.address,path:netAddrs.katTestPrimary.path};
+  const labels={katTest:'Taproot Testnet (tkat1…) — primary coin 1, default',katRegtest:'Taproot Regtest — local development only'};
   $('address-options').replaceChildren(...Object.entries(addrs).map(([id,v])=>{
     const b=document.createElement('button');b.type='button';b.className='option'+(id===selectedNetwork?' selected':'');
     const title=document.createElement('b');title.textContent=labels[id];
@@ -65,15 +72,89 @@ function createStep(n){
   $('create-step-label').textContent=`Create · Step ${n} of 5`;
   for(let i=1;i<=5;i++) $('create-step-'+i).hidden=i!==n;
 }
+// --- Network selector (DeWayn 2026-12-26, every surface) ---
+// The header pill shows the ACTIVE UI network and opens the Select
+// Network modal. prefs.uiNetwork (persisted by the background,
+// non-secret) is the source of truth; locked / not-configured
+// networks are listed but can never become active.
+function activeUiNetwork(){
+  return normalizeUiNetwork(state?.prefs?.uiNetwork||state?.wallet?.uiNetwork||'katTest');
+}
+function drawQr(canvas,text){
+  if(!canvas||!text)return;
+  try{
+    const qr=qrcode(0,'M'); qr.addData(text); qr.make();
+    const n=qr.getModuleCount(), cell=Math.max(2,Math.floor(196/(n+2)));
+    const size=cell*(n+2);
+    canvas.width=size; canvas.height=size;
+    const ctx=canvas.getContext('2d');
+    ctx.fillStyle='#fff'; ctx.fillRect(0,0,size,size);
+    ctx.fillStyle='#000';
+    for(let r=0;r<n;r++)for(let c=0;c<n;c++)
+      if(qr.isDark(r,c))ctx.fillRect((c+1)*cell,(r+1)*cell,cell,cell);
+    canvas.hidden=false;
+  }catch{ canvas.hidden=true; }
+}
+function renderNetworkModal(){
+  const list=$('network-list'); if(!list)return;
+  const active=activeUiNetwork();
+  list.replaceChildren(...UI_NETWORKS.map((n)=>{
+    const b=document.createElement('button'); b.type='button';
+    b.className='option'+(n.id===active?' selected':'');
+    b.disabled=!n.selectable;
+    const t=document.createElement('b');
+    t.textContent=n.label+(n.id===active?' · ACTIVE':'')
+      +(n.status==='locked'?' · NOT LIVE':n.status==='not-configured'?' · NOT CONFIGURED':'');
+    const s=document.createElement('span'); s.textContent=n.note;
+    b.append(t,s);
+    if(n.selectable&&n.id!==active)b.onclick=()=>switchUiNetwork(n.id);
+    return b;
+  }));
+}
+async function switchUiNetwork(id){
+  // Mid-send switch cancels the draft on the background too; the
+  // notice names it instead of silently dropping the send.
+  if(pendingSendId){await send({type:'KAT_UI_SEND_CANCEL',sendId:pendingSendId});pendingSendId=null;}
+  if(pendingBtcSendId){await send({type:'KAT_UI_BTC_SEND_CANCEL',sendId:pendingBtcSendId});pendingBtcSendId=null;}
+  $('send-panel').hidden=true; $('btc-send-panel').hidden=true;
+  const r=await send({type:'KAT_UI_SET_UI_NETWORK',uiNetwork:id});
+  if(!r?.ok){setStatus('Network switch refused: '+(r?.detail||r?.error||'UNAUTHORIZED'));return;}
+  if(state?.prefs)state.prefs.uiNetwork=id;
+  if(state?.wallet)state.wallet.uiNetwork=id;
+  $('network-modal').hidden=true;
+  setStatus('Network: '+uiNetwork(id).label
+    +(r.result?.cancelledDrafts?.length?' — in-progress send cancelled by the switch.':''));
+  await refresh();
+}
 function renderDashboard(){
   const w=state?.wallet; if(!w)return;
   $('account-pill').textContent=`Wallet 1 / Account ${(w.account??0)+1}${w.kind==='legacy-recovery-code'?' · Legacy':''}`;
   const net=['katTest','katRegtest'].includes(w.network)?w.network:'katTest'; // legacy katMain coerced to testnet
-  $('network-pill').value=net; $('settings-network').value=net;
+  $('settings-network').value=net;
   $('settings-account').value=String(Math.min(w.account??0,2));
   const addr=w.addresses?.[net]||w.addresses?.katTest||'UNKNOWN';
   $('dash-address').textContent=trunc(addr); $('receive-full').textContent=addr;
   $('settings-address').textContent=addr+' · '+(w.path||'');
+  // Network selector state: pill label + which view is visible.
+  const ui=activeUiNetwork();
+  $('network-pill').textContent=uiNetwork(ui).label+' ▾';
+  $('kat-view').hidden=ui!=='katTest';
+  $('btc-view').hidden=ui!=='btcTest';
+  // Coin-type label: primary coin 1 vs legacy 3001, never silent.
+  const coin=w.katCoin;
+  const coinText=coin
+    ?(coin.activeCoinType===1
+      ?'KAT address: PRIMARY coin 1 · '+coin.primary.path
+        +' · Legacy coin 3001 address also derived for detection: '+trunc(coin.legacy.address)
+      :'KAT address: LEGACY coin 3001 · '+coin.legacy.path
+        +' (this vault predates coin 1 — kept, labelled, not switched)'
+        +' · Primary coin 1 address: '+trunc(coin.primary.address))
+    :'';
+  const cn=$('kat-coin-note'); if(cn){cn.hidden=!coinText;cn.textContent=coinText;}
+  const scn=$('settings-coin-note'); if(scn)scn.textContent=coinText;
+  const btcAddr=w.btcTest?.address||'UNKNOWN';
+  $('btc-address').textContent=trunc(btcAddr); $('btc-receive-full').textContent=btcAddr;
+  if(ui==='btcTest')refreshBtc();
 }
 // Live testnet balance/height/mempool from the read-only gateway,
 // discovered via the portal's KAT_GATEWAY (tunnel host changes on
@@ -560,6 +641,7 @@ async function refresh(){
     if(['welcome','unlock','create','import'].includes(screen)) show('dashboard');
   }else if(screen==='dashboard'||screen==='settings'){
     if(gatewayState||portfolioState){gatewayState=null;gatewayAddress=null;portfolioState=null;renderGateway();}
+    btcState=null;pendingBtcSendId=null;
     show(route==='onboarding'?'welcome':'unlock');
     setStatus(state.hasWallet?'Locked. Enter password to unlock.':'No wallet yet. Create or import one.');
   }else if(screen==='welcome'||screen==='unlock'){
@@ -646,22 +728,31 @@ $('import-tab-phrase').onclick=()=>setImportMode('phrase');
 $('import-tab-key').onclick=()=>setImportMode('key');
 $('import-tab-legacy').onclick=()=>setImportMode('legacy');
 $('import-preset').onchange=()=>{
-  if($('import-preset').value==='kat')$('import-path').value="m/86'/3001'/0'/0/0";
+  if($('import-preset').value==='kat')$('import-path').value="m/86'/1'/0'/0/0";
+  if($('import-preset').value==='legacy')$('import-path').value="m/86'/3001'/0'/0/0";
 };
 async function renderDiscovery(){
   const phrase=normalizeMnemonic($('import-phrase').value);
   const diag=await diagnoseMnemonic(phrase);
   if(!diag.ok){formError('import-error',diag.message,'import-phrase');return;}
-  let parsed;try{parsed=parseKatPath($('import-path').value);}catch(e){formError('import-error',e.message,'import-path');return;}
+  let parsed;try{parsed=parseBip86Path($('import-path').value);}catch(e){formError('import-error','Derivation path must be a BIP86 path with coin 1 (primary) or coin 3001 (legacy).','import-path');return;}
   const network=$('import-network').value;
   const rows=[];
   for(let i=0;i<3;i++){
     const account=discoveryStart+i;
-    const path=`m/86'/3001'/${account}'/${parsed.change}/${parsed.index}`;
-    const addrs=await katAddressesForMnemonic(phrase,{passphrase:$('import-bip39-pass').value,account,path});
+    const path=`m/86'/${parsed.coinType}'/${account}'/${parsed.change}/${parsed.index}`;
+    // Coin 1 previews come from the network-address derivation;
+    // coin 3001 (legacy) and regtest from the original KAT map.
+    let addr;
+    if(network==='katTest'&&parsed.coinType===1){
+      addr=(await walletNetworkAddresses(phrase,{passphrase:$('import-bip39-pass').value,account,change:parsed.change,index:parsed.index})).katTestPrimary.address;
+    }else{
+      const addrs=await katAddressesForMnemonic(phrase,{passphrase:$('import-bip39-pass').value,account,path:parsed.coinType===3001?path:null});
+      addr=addrs[network].address;
+    }
     const div=document.createElement('div');div.className='option';
     const b=document.createElement('b');b.textContent='Account '+(account+1)+' · balance UNKNOWN (checked live after unlock)';
-    const s=document.createElement('span');s.className='mono';s.textContent=addrs[network].address+' · '+path;
+    const s=document.createElement('span');s.className='mono';s.textContent=addr+' · '+path;
     const choose=document.createElement('button');choose.className='secondary';choose.textContent='Use Account '+(account+1);
     choose.onclick=()=>{$('import-path').value=path;setStatus('Selected Account '+(account+1)+'.');renderDiscovery();};
     div.append(b,s,choose);rows.push(div);
@@ -685,7 +776,7 @@ $('import-finish').onclick=async()=>{
     const phrase=normalizeMnemonic($('import-phrase').value);
     const diag=await diagnoseMnemonic(phrase);
     if(!diag.ok){formError('import-error',diag.message,'import-phrase');return;}
-    let parsed;try{parsed=parseKatPath($('import-path').value);}catch(e){formError('import-error',e.message,'import-path');return;}
+    let parsed;try{parsed=parseBip86Path($('import-path').value);}catch(e){formError('import-error','Derivation path must be a BIP86 path with coin 1 (primary) or coin 3001 (legacy).','import-path');return;}
     setStatus('Importing — encrypting vault, this can take a few seconds…');
     $('import-finish').disabled=true;$('import-finish').textContent='Importing…';
     r=await send({type:'KAT_UI_IMPORT',passphrase:$('import-pass').value,mnemonic:phrase,
@@ -723,7 +814,8 @@ async function applyPrefs(network,account){
   setStatus('Network/account updated. dApp sessions were revoked for the switch.');
   await refresh();renderDashboard();
 }
-$('network-pill').onchange=()=>applyPrefs($('network-pill').value,state?.wallet?.account??0);
+$('network-pill').onclick=()=>{renderNetworkModal();$('network-modal').hidden=false;};
+$('network-close').onclick=()=>{$('network-modal').hidden=true;};
 $('account-pill').onclick=()=>show('settings');
 $('settings-apply').onclick=()=>applyPrefs($('settings-network').value,Number($('settings-account').value));
 $('copy-address').onclick=async()=>{
@@ -731,8 +823,131 @@ $('copy-address').onclick=async()=>{
   try{await navigator.clipboard.writeText(addr);setStatus('Address copied.');}catch{setStatus('Copy failed — open Receive and copy the full address.');}
 };
 $('dash-address').onclick=()=>{$('receive-full').hidden=false;};
-$('quick-receive').onclick=()=>{$('receive-full').hidden=false;const n=$('receive-note');if(n)n.hidden=false;setStatus('Receive address shown. Check the network before sharing it.');};
+$('show-qr').onclick=()=>{const a=$('receive-full').textContent;drawQr($('receive-qr'),a);$('receive-full').hidden=false;setStatus('QR shown for your KAT Testnet address.');};
+$('quick-receive').onclick=()=>{$('receive-full').hidden=false;const n=$('receive-note');if(n)n.hidden=false;drawQr($('receive-qr'),$('receive-full').textContent);setStatus('Receive address shown. Check the network before sharing it.');};
 $('quick-portfolio').onclick=()=>{refreshGateway(true);refreshPortfolio();setStatus('Portfolio refreshing from the gateway indexer…');};
+// --- Bitcoin Testnet view (Esplora, provider named) ---
+// Balance/UTXOs/history are read live for the tb1p address only —
+// a separate fetch from the KAT gateway, never merged with it.
+// UNKNOWN on any failure; no amount is invented.
+let btcState=null,btcInFlight=false,btcLastFetch=0,pendingBtcSendId=null,pendingBtcResult=null;
+const fmtBtc=(sat)=>sat===null||sat===undefined?'UNKNOWN':(sat/1e8).toFixed(8)+' tBTC';
+function renderBtc(){
+  const s=btcState;
+  $('btc-status-line').textContent='Height '+(s?.height??'UNKNOWN')
+    +' · Provider '+(s?.providerLabel||'UNKNOWN')
+    +' · UTXOs '+(s?.utxos?String(s.utxos.length):'UNKNOWN');
+  if(s&&s.ok){
+    $('btc-balance').textContent=fmtBtc(s.balanceSat);
+    $('btc-balance-label').textContent='Bitcoin Testnet balance — live from '
+      +s.providerLabel+' (confirmed '+fmtBtc(s.confirmedSat)
+      +' · unconfirmed '+fmtBtc(s.unconfirmedSat)+'). Testnet coins have no value.';
+  }else{
+    $('btc-balance').textContent='UNKNOWN';
+    $('btc-balance-label').textContent='Bitcoin Testnet balance UNKNOWN — Esplora '
+      +(s?'unreachable ('+(s.error||'error')+')':'connecting')+'. No amount is invented.';
+  }
+  const hist=$('btc-history'); if(!hist)return;
+  if(!s||!s.ok||!Array.isArray(s.history)){
+    hist.replaceChildren(Object.assign(document.createElement('p'),
+      {className:'asset-empty',textContent:'History UNKNOWN — Esplora has not answered yet.'}));
+    return;
+  }
+  if(!s.history.length){
+    hist.replaceChildren(Object.assign(document.createElement('p'),
+      {className:'asset-empty',textContent:'No transactions at this tb1p address yet (provider height '+(s.height??'UNKNOWN')+').'}));
+    return;
+  }
+  hist.replaceChildren(...s.history.slice(0,25).map((a)=>{
+    const d=document.createElement('div');d.className='asset-row';
+    const b=document.createElement('b');
+    b.textContent=(a.deltaSat>=0?'Received':'Sent')+' · '
+      +(a.deltaSat>=0?'+':'')+(a.deltaSat/1e8).toFixed(8)+' tBTC';
+    const sp=document.createElement('span');
+    sp.textContent=(a.confirmed?'confirmed · height '+(a.blockHeight??'UNKNOWN'):'UNCONFIRMED')
+      +' · fee '+(a.feeSat??'UNKNOWN')+' sat · tx '+a.txid;
+    d.append(b,sp);return d;
+  }));
+}
+async function refreshBtc(force=false){
+  if(!state?.unlocked||btcInFlight||activeUiNetwork()!=='btcTest')return;
+  const addr=state.wallet?.btcTest?.address||'';
+  if(!/^tb1p[a-z0-9]+$/.test(addr))return;
+  if(!force&&Date.now()-btcLastFetch<15000)return;
+  btcInFlight=true;btcLastFetch=Date.now();
+  try{
+    btcState=await fetchEsploraAddressState({address:addr});
+    const fees=await fetchEsploraFeeEstimates({});
+    if(fees.provider){
+      $('btc-fee-estimates').textContent='Live fee estimates ('+fees.providerLabel+'): '
+        +'fast '+(fees.fast??'—')+' · medium '+(fees.medium??'—')
+        +' · slow '+(fees.slow??'—')+' sat/vB. The fixed choices above still apply.';
+    }
+  }catch{btcState={ok:false,error:'fetch failed'};}
+  btcInFlight=false;renderBtc();
+}
+$('btc-copy-address').onclick=async()=>{
+  try{await navigator.clipboard.writeText(state?.wallet?.btcTest?.address||'');setStatus('Bitcoin Testnet address copied.');}catch{setStatus('Copy failed — open Receive and copy the full address.');}
+};
+$('btc-address').onclick=()=>{$('btc-receive-full').hidden=false;};
+$('btc-show-qr').onclick=()=>{drawQr($('btc-qr'),state?.wallet?.btcTest?.address||'');$('btc-receive-full').hidden=false;setStatus('QR shown for your Bitcoin Testnet address.');};
+$('btc-receive').onclick=()=>{$('btc-receive-full').hidden=false;$('btc-receive-note').hidden=false;drawQr($('btc-qr'),state?.wallet?.btcTest?.address||'');setStatus('Receive address shown. Check the network before sharing it.');};
+$('btc-explorer').onclick=()=>{const a=state?.wallet?.btcTest?.address;if(a)window.open('https://mempool.space/testnet/address/'+a,'_blank');};
+function btcSendError(t){const e=$('btc-send-error');e.textContent=t||'';e.hidden=!t;if(t)setStatus(t);}
+function btcSendStage(stage){
+  $('btc-send-form').hidden=stage!=='enter';
+  $('btc-send-review-step').hidden=stage!=='review';
+  $('btc-send-sign-step').hidden=stage!=='sign';
+  $('btc-send-prepare').hidden=stage!=='enter';
+  $('btc-send-approve').hidden=stage!=='review';
+  $('btc-send-back').hidden=stage!=='sign';
+  $('btc-send-confirm').hidden=stage!=='sign';
+  $('btc-send-step-label').textContent=stage==='enter'?'Step 1 of 3 — Enter'
+    :stage==='review'?'Step 2 of 3 — Review & approve':'Step 3 of 3 — Signature';
+}
+$('btc-send-open').onclick=()=>{const p=$('btc-send-panel');p.hidden=!p.hidden;
+  if(!p.hidden){btcSendStage('enter');$('btc-destination').focus?.();}};
+$('btc-send-cancel').onclick=async()=>{
+  if(pendingBtcSendId)await send({type:'KAT_UI_BTC_SEND_CANCEL',sendId:pendingBtcSendId});
+  pendingBtcSendId=null;pendingBtcResult=null;btcSendStage('enter');
+  btcSendError('');$('btc-send-panel').hidden=true;
+  setStatus('Bitcoin Testnet send cancelled — nothing signed.');};
+$('btc-send-prepare').onclick=async()=>{
+  btcSendError('');$('btc-send-prepare').disabled=true;$('btc-send-prepare').textContent='Checking UTXOs…';
+  const r=await send({type:'KAT_UI_BTC_SEND_PREPARE',
+    destination:$('btc-destination').value,
+    amountBtc:$('btc-amount').value,
+    feeRateSatPerVb:Number($('btc-fee-rate').value)});
+  $('btc-send-prepare').disabled=false;$('btc-send-prepare').textContent='Review send';
+  if(!r?.ok){btcSendError('Send refused: '+(r?.detail||r?.error||'UNAUTHORIZED'));return;}
+  pendingBtcSendId=r.result.sendId;pendingBtcResult=r.result;
+  $('btc-send-review').textContent='Send '+(r.result.amountSat/1e8).toFixed(8)
+    +' tBTC to '+r.result.destination
+    +'\nNetwork fee '+r.result.feeSat+' sat ('+r.result.vsize+' vB × '
+    +r.result.feeRateSatPerVb+' sat/vB)'
+    +'\nChange back to you: '+(r.result.changeSat/1e8).toFixed(8)+' tBTC'
+    +'\nBalance '+(r.result.balanceSat===null||r.result.balanceSat===undefined?'UNKNOWN':(r.result.balanceSat/1e8).toFixed(8)+' tBTC')
+    +' · data '+r.result.providerLabel
+    +'\nBITCOIN TESTNET ONLY — coins have no value. Ordinals/Runes are NOT INDEXED by this wallet.';
+  btcSendStage('review');
+  setStatus('Step 2 of 3: review and approve. Nothing is signed yet.');};
+$('btc-send-approve').onclick=()=>{
+  if(!pendingBtcSendId||!pendingBtcResult){btcSendError('Review the send first.');return;}
+  $('btc-send-signature').textContent=$('btc-send-review').textContent
+    +'\nExpires '+new Date(pendingBtcResult.expiresAt).toLocaleTimeString();
+  btcSendStage('sign');
+  setStatus('Step 3 of 3: sign to broadcast this exact transaction.');};
+$('btc-send-back').onclick=()=>{btcSendStage('review');setStatus('Back to review. Nothing is signed yet.');};
+$('btc-send-confirm').onclick=async()=>{
+  if(!pendingBtcSendId){btcSendError('Review the send first.');return;}
+  $('btc-send-confirm').disabled=true;$('btc-send-confirm').textContent='Broadcasting…';
+  const r=await send({type:'KAT_UI_BTC_SEND_CONFIRM',sendId:pendingBtcSendId});
+  $('btc-send-confirm').disabled=false;$('btc-send-confirm').textContent='Sign & broadcast';
+  pendingBtcSendId=null;pendingBtcResult=null;
+  if(!r?.ok){btcSendError('Broadcast failed: '+(r?.detail||r?.error||'UNAUTHORIZED'));btcSendStage('enter');return;}
+  btcSendStage('enter');$('btc-send-panel').hidden=true;
+  setStatus('tBTC sent on Bitcoin Testnet. Tx '+r.result.txid+' — view it on mempool.space/testnet.');
+  btcLastFetch=0;refreshBtc(true);};
 function sendError(t){const e=$('send-error');e.textContent=t||'';e.hidden=!t;if(t)setStatus(t);}
 // --- Send (KAT + runes): Enter -> Review & approve -> Signature ---
 // Approve alone signs nothing; only the Signature screen's

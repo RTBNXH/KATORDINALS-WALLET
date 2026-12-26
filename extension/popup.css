@@ -50,3 +50,9 @@ details{margin:12px 0}summary{cursor:pointer;color:#f59e0b;font-weight:700}
 .preview-detail img,.preview-detail iframe,.preview-detail video{width:100%;height:100%;object-fit:contain;border:0;background:#050505}
 .preview-detail pre{white-space:pre-wrap;word-break:break-word;overflow:auto;max-height:300px;width:100%;margin:0;padding:8px;font-size:12px;color:#e5e5e5}
 .tile pre{white-space:pre-wrap;word-break:break-word;overflow:hidden;font-size:9px;margin:0;color:#d4d4d4;text-align:left}
+
+/* Network selector + Receive QR (2026-12-26) */
+#network-list .option{margin:8px 0}
+#network-list .option:disabled{opacity:.55;cursor:not-allowed}
+#receive-qr,#btc-qr{background:#fff;border-radius:10px;margin:10px auto;display:block;padding:0}
+#receive-qr[hidden],#btc-qr[hidden]{display:none}

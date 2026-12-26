@@ -26,7 +26,7 @@
     }
   ],
   "content_security_policy": {
-    "extension_pages": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; media-src blob:; frame-src blob:; connect-src https://8ie8ieengine.xyz https://gateway.8ie8ieengine.xyz https://*.trycloudflare.com http://127.0.0.1:19887; frame-ancestors 'none'"
+    "extension_pages": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; media-src blob:; frame-src blob:; connect-src https://8ie8ieengine.xyz https://gateway.8ie8ieengine.xyz https://*.trycloudflare.com http://127.0.0.1:19887 https://mempool.space https://blockstream.info; frame-ancestors 'none'"
   },
   "description": "KATORDINALS WALLET (pre-audit, testnet/regtest only, no real funds). Isolated signing vault; kat_signPsbt only.",
   "host_permissions": [
@@ -34,7 +34,9 @@
     "https://8ie8ieengine.xyz/*",
     "https://gateway.8ie8ieengine.xyz/*",
     "https://*.trycloudflare.com/*",
-    "http://127.0.0.1/*"
+    "http://127.0.0.1/*",
+    "https://mempool.space/*",
+    "https://blockstream.info/*"
   ],
   "icons": {
     "128": "icons/icon-128.png",
@@ -53,7 +55,7 @@
   "side_panel": {
     "default_path": "popup.html"
   },
-  "version": "0.4.2",
+  "version": "0.5.0",
   "web_accessible_resources": [
     {
       "matches": [

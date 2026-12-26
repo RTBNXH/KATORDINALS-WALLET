@@ -92,8 +92,8 @@
       <div id="import-phrase-pane">
         <label>Secret recovery phrase (12 or 24 words)<textarea id="import-phrase" rows="4" autocomplete="off" spellcheck="false" placeholder="word1 word2 …"></textarea></label>
         <details><summary>Advanced derivation settings</summary>
-          <label>Preset<select id="import-preset"><option value="kat">KAT standard</option><option value="custom">Custom HdPath</option></select></label>
-          <label>Derivation path<input id="import-path" class="mono" value="m/86'/3001'/0'/0/0" spellcheck="false"></label>
+          <label>Preset<select id="import-preset"><option value="kat">KAT primary (coin 1)</option><option value="legacy">KAT legacy (coin 3001, pre-2026-12-26 wallets)</option><option value="custom">Custom HdPath</option></select></label>
+          <label>Derivation path<input id="import-path" class="mono" value="m/86'/1'/0'/0/0" spellcheck="false"></label>
           <label>Optional BIP39 passphrase<input id="import-bip39-pass" type="password" autocomplete="off"></label>
           <label>Network<select id="import-network"><option value="katTest">KAT Testnet (tkat1…)</option><option value="katRegtest">KAT Regtest (bcrt1…)</option></select></label>
         </details>
@@ -120,22 +120,23 @@
   <section id="screen-dashboard" class="screen" hidden>
     <div class="dash-head">
       <button id="account-pill" class="pill">Wallet 1 / Account 1</button>
-      <select id="network-pill" aria-label="Network">
-        <option value="katTest">Testnet</option><option value="katRegtest">Regtest</option>
-      </select>
+      <button id="network-pill" class="pill" aria-label="Select network">KAT Testnet ▾</button>
     </div>
+    <div id="kat-view">
     <div class="card hero-balance">
       <p class="label">Total balance</p><div class="balance" id="dash-balance">UNKNOWN</div><p class="label" id="dash-balance-label">Testnet balance UNKNOWN — connecting to the read-only gateway…</p>
       <p class="hint" id="dash-gateway-status">Height UNKNOWN · Mempool UNKNOWN</p>
       <button id="dash-address" class="address mono"></button>
-      <div class="row"><button id="copy-address" class="secondary">Copy</button><button class="secondary" disabled>QR unavailable</button></div>
+      <div class="row"><button id="copy-address" class="secondary">Copy</button><button id="show-qr" class="secondary">QR</button></div>
       <div class="quick">
         <button id="quick-receive" class="primary">Receive</button>
         <button id="quick-send" class="primary">Send</button>
         <button id="quick-portfolio" class="secondary">Portfolio</button>
       </div>
       <p id="receive-full" class="mono addr-full" hidden></p>
+      <canvas id="receive-qr" width="196" height="196" hidden></canvas>
       <p class="hint" id="receive-note" hidden>Share this tkat1 testnet address to receive KAT testnet coins (no value). Faucet: 8ie8ieengine.xyz → More → Testnet Faucet.</p>
+      <p class="hint" id="kat-coin-note" hidden></p>
     </div>
     <div id="send-panel" class="card" hidden>
       <h3 id="send-title">Send KAT testnet</h3>
@@ -179,12 +180,77 @@
       <button class="asset-tab" data-tab="activity">Activity</button>
     </div>
     <div id="asset-panel" class="card empty">Testnet balance UNKNOWN — connecting to the read-only gateway. No amount is invented.</div>
+    </div><!-- /kat-view -->
+    <div id="btc-view" hidden>
+      <div class="card hero-balance">
+        <p class="label">Total balance · Bitcoin Testnet</p>
+        <div class="balance" id="btc-balance">UNKNOWN</div>
+        <p class="label" id="btc-balance-label">Bitcoin Testnet balance UNKNOWN — connecting to Esplora…</p>
+        <p class="hint" id="btc-status-line">Height UNKNOWN · Provider UNKNOWN</p>
+        <button id="btc-address" class="address mono"></button>
+        <div class="row"><button id="btc-copy-address" class="secondary">Copy</button><button id="btc-show-qr" class="secondary">QR</button></div>
+        <div class="quick">
+          <button id="btc-receive" class="primary">Receive</button>
+          <button id="btc-send-open" class="primary">Send</button>
+          <button id="btc-explorer" class="secondary">Explorer</button>
+        </div>
+        <p id="btc-receive-full" class="mono addr-full" hidden></p>
+        <canvas id="btc-qr" width="196" height="196" hidden></canvas>
+        <p class="hint" id="btc-receive-note" hidden>Share this tb1p testnet address to receive tBTC (testnet coins have no value). Testnet faucet: mempool.space/testnet → Faucet.</p>
+      </div>
+      <div id="btc-send-panel" class="card" hidden>
+        <h3>Send tBTC (Bitcoin Testnet)</h3>
+        <p class="steps" id="btc-send-step-label">Step 1 of 3 — Enter</p>
+        <p class="hint">tb1p/tb1q destinations only — mainnet bc1 is rejected. Confirmed UTXOs only; KAT UTXOs are never mixed in. Ordinals/Runes on Bitcoin Testnet are UNKNOWN — NOT INDEXED by this wallet, so a plain send cannot see or protect them. Review and approve the exact fee, then sign on a separate screen.</p>
+        <div id="btc-send-form">
+          <label>Destination address<input id="btc-destination" class="mono" autocomplete="off" spellcheck="false" placeholder="tb1p… or tb1q…"></label>
+          <label>Amount (tBTC)<input id="btc-amount" inputmode="decimal" autocomplete="off" placeholder="0.001"></label>
+          <label>Fee rate (sat/vB)<select id="btc-fee-rate">
+            <option value="1" selected>Economy · 1 sat/vB</option>
+            <option value="2">Normal · 2 sat/vB</option>
+            <option value="5">Fast · 5 sat/vB</option>
+          </select></label>
+          <p class="hint" id="btc-fee-estimates">Live fee estimates UNKNOWN — fixed choices above.</p>
+        </div>
+        <div id="btc-send-review-step" hidden>
+          <p class="label">Review &amp; approve — nothing is signed yet</p>
+          <p id="btc-send-review" class="mono" aria-live="polite"></p>
+        </div>
+        <div id="btc-send-sign-step" hidden>
+          <p class="label">Signature — signing broadcasts this exact transaction</p>
+          <p id="btc-send-signature" class="mono" aria-live="polite"></p>
+        </div>
+        <p id="btc-send-error" class="form-error" role="alert" hidden></p>
+        <div class="row">
+          <button id="btc-send-prepare" class="primary">Review send</button>
+          <button id="btc-send-approve" class="primary" hidden>Approve</button>
+          <button id="btc-send-back" class="secondary" hidden>Back</button>
+          <button id="btc-send-confirm" class="primary" hidden>Sign &amp; broadcast</button>
+          <button id="btc-send-cancel" class="secondary">Cancel</button>
+        </div>
+      </div>
+      <div class="card">
+        <p class="asset-head">Assets · Bitcoin Testnet</p>
+        <p class="asset-empty">Ordinals / Runes: UNKNOWN — NOT INDEXED. No Bitcoin Testnet inscription or rune indexer is configured in this wallet, so none are shown, counted, or protected here.</p>
+        <p class="asset-head">History</p>
+        <div id="btc-history"><p class="asset-empty">History UNKNOWN — connecting to Esplora…</p></div>
+      </div>
+    </div><!-- /btc-view -->
+  </section>
+
+  <section id="network-modal" class="card modal" hidden>
+    <h2>Select Network</h2>
+    <p class="hint">Switching swaps the address, balance, assets, history, send rules and explorer for that network. UTXOs are never mixed across networks. Switching cancels any send you are in the middle of.</p>
+    <div id="network-list"></div>
+    <div class="row"><button id="network-close" class="secondary">Close</button></div>
   </section>
 
   <section id="screen-settings" class="screen" hidden>
     <div class="card">
       <h2>Settings</h2>
-      <label>Network<select id="settings-network"><option value="katTest">KAT Testnet (tkat1…)</option><option value="katRegtest">KAT Regtest (bcrt1…)</option></select></label>
+      <label>KAT chain (derivation)<select id="settings-network"><option value="katTest">KAT Testnet (tkat1…)</option><option value="katRegtest">KAT Regtest (bcrt1…)</option></select></label>
+      <p class="hint">Wallet network (KAT Testnet / Bitcoin Testnet / locked mainnets) is switched from the network pill at the top of the Wallet tab — the same Select Network list on every surface.</p>
+      <p class="hint" id="settings-coin-note"></p>
       <label>Account<select id="settings-account"><option value="0">Account 1</option><option value="1">Account 2</option><option value="2">Account 3</option></select></label>
       <button id="settings-apply" class="primary">Apply network/account</button>
       <h3>Address type</h3>

@@ -12,7 +12,10 @@ import {
   createChromeStorageLocalAdapter, encryptVaultMaterial, zeroize,
 } from '../core/src/vault-storage.js';
 import { bytesToHex, hexToBytes } from '../core/src/bytes.js';
-import { validateMnemonic, normalizeMnemonic, katAddressesForMnemonic, parseKatPath, createKatTestnetTaprootSigner } from './src/kat-core.js';
+import { validateMnemonic, normalizeMnemonic, katAddressesForMnemonic, parseKatPath, parseBip86Path, createKatTestnetTaprootSigner, walletNetworkAddresses, createTaprootSigner } from './src/kat-core.js';
+import { normalizeUiNetwork, isSelectableNetwork, uiNetwork } from './src/networks.js';
+import { fetchEsploraAddressState, broadcastEsploraTx } from './src/esplora.js';
+import { buildBtcTestnetSend, signBtcTestnetSend } from './src/btc-send.js';
 import { signForgePsbt, prepareForgePsbt, signTransferPsbt, prepareTransferPsbt, signRuneTransferPsbt, prepareRuneTransferPsbt } from './src/forge-psbt.js';
 import { signMarketPsbt, prepareMarketPsbt } from './src/market-psbt.js';
 import { buildTransferPacket, parseKatAmount, buildRuneTransferPacket, parseRuneDisplayAmount } from './src/transfer.js';
@@ -43,6 +46,8 @@ const adapter = createChromeStorageLocalAdapter(chrome);
 let keystore = null;
 let walletInfo = null;
 let activeSignerFns = null; // internal Send signer (memory only)
+let activeBtcSignerFns = null; // Bitcoin Testnet send signer (memory only)
+let pendingBtcSend = null; // {id,built,account,expiresAt} — single-use
 let pendingInternalSend = null; // {id,packet,summary,account,expiresAt}
 let pendingInternalMarket = null; // desktop sign-market {id,fields,summary,account,expiresAt}
 const PREFS_KEY='katordinals.prefs.v1';
@@ -57,7 +62,7 @@ const pendingQueue=new PendingRequestQueue();
 const touchDebouncer=createTouchDebouncer({});
 // Separated state: a legacy katMain pref is coerced to KAT Testnet
 // (tkat1, the default) and rewritten; no mainnet state is carried over.
-async function loadPrefs(){try{const o=await chrome.storage.local.get(PREFS_KEY);const v=o?.[PREFS_KEY];const prefs={network:['katTest','katRegtest'].includes(v?.network)?v.network:'katTest',account:Number.isInteger(v?.account)&&v.account>=0&&v.account<1000?v.account:0,autoLockMinutes:normalizeAutoLock(v?.autoLockMinutes),displayMode:normalizeDisplayMode(v?.displayMode)};autoLockMinutes=prefs.autoLockMinutes;displayMode=prefs.displayMode;if(v&&(v.network!==prefs.network||v.autoLockMinutes!==prefs.autoLockMinutes||v.displayMode!==prefs.displayMode))await chrome.storage.local.set({[PREFS_KEY]:prefs}).catch(()=>{});return prefs;}catch{return {network:'katTest',account:0,autoLockMinutes,displayMode};}}
+async function loadPrefs(){try{const o=await chrome.storage.local.get(PREFS_KEY);const v=o?.[PREFS_KEY];const prefs={network:['katTest','katRegtest'].includes(v?.network)?v.network:'katTest',account:Number.isInteger(v?.account)&&v.account>=0&&v.account<1000?v.account:0,autoLockMinutes:normalizeAutoLock(v?.autoLockMinutes),displayMode:normalizeDisplayMode(v?.displayMode),uiNetwork:normalizeUiNetwork(v?.uiNetwork)};autoLockMinutes=prefs.autoLockMinutes;displayMode=prefs.displayMode;if(v&&(v.network!==prefs.network||v.autoLockMinutes!==prefs.autoLockMinutes||v.displayMode!==prefs.displayMode||v.uiNetwork!==prefs.uiNetwork))await chrome.storage.local.set({[PREFS_KEY]:prefs}).catch(()=>{});return prefs;}catch{return {network:'katTest',account:0,autoLockMinutes,displayMode,uiNetwork:'katTest'};}}
 async function savePrefs(patch){const prefs={...(await loadPrefs()),...patch};prefs.autoLockMinutes=normalizeAutoLock(prefs.autoLockMinutes);prefs.displayMode=normalizeDisplayMode(prefs.displayMode);autoLockMinutes=prefs.autoLockMinutes;displayMode=prefs.displayMode;await chrome.storage.local.set({[PREFS_KEY]:prefs});return prefs;}
 // Display mode: 'popup' (toolbar popup) or 'sidepanel' (sidebar stays
 // open beside the page — sign without leaving YouTube/the dApp).
@@ -172,6 +177,8 @@ function lockVault(reason='manual') {
   notifyTabs('accountsChanged', [], { locked: true });
   walletInfo = null;
   activeSignerFns = null;
+  activeBtcSignerFns = null;
+  pendingBtcSend = null;
   pendingInternalSend = null;
   pendingInternalMarket = null;
   lastActiveAt = null;
@@ -255,11 +262,40 @@ async function describeMaterial(material) {
     if (parsed && parsed.v === 2 && parsed.kind === 'bip39' && typeof parsed.mnemonic === 'string') {
       const account = prefs.account;
       const network = prefs.network;
+      // katAddressesForMnemonic speaks coin-3001 paths only; a stored
+      // coin-1 path must not be passed to it (it would throw and lock
+      // the vault out) — account-only derivation covers that map,
+      // and the coin-1 addresses come from walletNetworkAddresses.
+      const legacyPath = parsed.path && /\/3001'\//.test(parsed.path)
+        ? parsed.path.replace(/m\/86'\/3001'\/\d+'/, `m/86'/3001'/${account}'`) : null;
       const addresses = await katAddressesForMnemonic(parsed.mnemonic, {
-        passphrase: parsed.bip39Passphrase || '', account, path: parsed.path ? parsed.path.replace(/m\/86'\/3001'\/\d+'/, `m/86'/3001'/${account}'`) : null });
-      return { kind:'bip39', network, account, path: addresses[network].path,
+        passphrase: parsed.bip39Passphrase || '', account, path: legacyPath });
+      // Network selector addresses (2026-12-26): KAT coin 1 primary,
+      // KAT coin 3001 legacy (detected/labelled), Bitcoin Testnet
+      // coin 1 — all from the same seed. The ACTIVE KAT testnet
+      // address follows the vault's own coin type: vaults created
+      // before coin-1 (no coinType in material) keep their legacy
+      // 3001 address — never silently switched; new vaults store
+      // coinType 1 and open on the primary address.
+      let stored = null;
+      try { stored = parsed.path ? parseBip86Path(parsed.path) : null; } catch { stored = null; }
+      const change = stored?.change ?? 0, index = stored?.index ?? 0;
+      const netAddrs = await walletNetworkAddresses(parsed.mnemonic, {
+        passphrase: parsed.bip39Passphrase || '', account, change, index });
+      const activeCoin = parsed.coinType === 1 ? 1 : 3001;
+      const activeKat = activeCoin === 1 ? netAddrs.katTestPrimary : netAddrs.katTestLegacy;
+      const out = { kind:'bip39', network, account,
+        path: network === 'katTest' ? activeKat.path : addresses[network].path,
         addresses: Object.fromEntries(Object.entries(addresses).map(([k,v])=>[k,v.address])),
         balance:'UNKNOWN' };
+      out.addresses.katTest = activeKat.address;
+      out.addresses.btcTest = netAddrs.btcTest.address;
+      out.katCoin = { activeCoinType: activeCoin,
+        primary: { address: netAddrs.katTestPrimary.address, path: netAddrs.katTestPrimary.path, coinType: 1 },
+        legacy: { address: netAddrs.katTestLegacy.address, path: netAddrs.katTestLegacy.path, coinType: 3001 } };
+      out.btcTest = { address: netAddrs.btcTest.address, path: netAddrs.btcTest.path, coinType: 1 };
+      out.uiNetwork = prefs.uiNetwork;
+      return out;
     }
   } catch { /* legacy raw material below */ }
   if (material.length === 32) {
@@ -293,9 +329,18 @@ async function activateSigner() {
           if (!parsed || parsed.kind !== 'bip39' || typeof parsed.mnemonic !== 'string') {
             throw new Error('FORGE_SIGNER_UNAVAILABLE');
           }
-          const forgeSigner = await createKatTestnetTaprootSigner(parsed.mnemonic, {
-            passphrase: parsed.bip39Passphrase || '', account: info.account,
-            path: info.path });
+          // Coin-1 vaults sign with the generic signer at their
+          // primary path; legacy vaults keep the original coin-3001
+          // signer and stored path, byte for byte.
+          const forgeSigner = info.katCoin?.activeCoinType === 1
+            ? await createTaprootSigner(parsed.mnemonic, {
+                passphrase: parsed.bip39Passphrase || '',
+                derivation: 'katTestPrimary', account: info.account,
+                change: parseBip86Path(info.katCoin.primary.path).change,
+                index: parseBip86Path(info.katCoin.primary.path).index })
+            : await createKatTestnetTaprootSigner(parsed.mnemonic, {
+                passphrase: parsed.bip39Passphrase || '', account: info.account,
+                path: info.path });
           try {
             if (forgeSigner.address !== publicId) throw new Error('FORGE_SIGNER_UNAVAILABLE');
             return await fn(forgeSigner);
@@ -350,6 +395,34 @@ async function activateSigner() {
       return sig;
     },
   };
+  // Bitcoin Testnet signer (network selector): same seed, BIP86
+  // coin 1, tb1p. One-shot closure per sign; keys destroyed after.
+  // Available for every BIP39 vault regardless of the KAT network
+  // pref — the UI network (prefs.uiNetwork) decides which surface
+  // the popup shows, never which keys exist.
+  activeBtcSignerFns = info.kind === 'bip39' && info.btcTest ? {
+    signBtcTestnetSend: async (built) => {
+      const out = await getKeystore().withUnlockedMaterial(async (material) => {
+        const parsed = JSON.parse(new TextDecoder().decode(material));
+        if (!parsed || parsed.kind !== 'bip39' || typeof parsed.mnemonic !== 'string') {
+          throw new Error('BTC_SIGNER_UNAVAILABLE');
+        }
+        const btcSigner = await createTaprootSigner(parsed.mnemonic, {
+          passphrase: parsed.bip39Passphrase || '', derivation: 'btcTest',
+          account: info.account,
+          change: parseBip86Path(info.btcTest.path).change,
+          index: parseBip86Path(info.btcTest.path).index });
+        try {
+          if (btcSigner.address !== info.btcTest.address) {
+            throw new Error('BTC_SIGNER_UNAVAILABLE');
+          }
+          return await signBtcTestnetSend(built, btcSigner);
+        } finally { btcSigner.destroy(); }
+      });
+      if (!out || out.ok !== true) throw new Error('BTC_SIGNER_UNAVAILABLE');
+      return out.result;
+    },
+  } : null;
   if (!vault.unlockWithEphemeralSigner(signer).ok) return false;
   handshake.unlock();
   // Unlock persists in worker memory only (no storage.session seed
@@ -376,12 +449,17 @@ async function createOrImportBip39({ passphrase, mnemonic, bip39Passphrase='', a
   const phrase = normalizeMnemonic(mnemonic);
   if (!(await validateMnemonic(phrase))) return { ok:false, error:'INVALID_MNEMONIC' };
   let parsedPath;
-  try { parsedPath = parseKatPath(path || `m/86'/3001'/${account}'/0/0`); }
+  // New wallets default to the coin-1 PRIMARY path. An explicitly
+  // supplied coin-3001 path is a legacy import: it is honoured and
+  // stored as coinType 3001, so the vault opens on its legacy
+  // address (labelled) instead of being silently switched.
+  try { parsedPath = parseBip86Path(path || `m/86'/1'/${account}'/0/0`); }
   catch { return { ok:false, error:'BAD_DERIVATION_PATH' }; }
   if (!['katTest','katRegtest'].includes(network)) return { ok:false, error:'BAD_NETWORK' }; // katMain rejected on create/import
   const material = new TextEncoder().encode(JSON.stringify({
     v:2, kind:'bip39', mnemonic:phrase, bip39Passphrase:String(bip39Passphrase||''),
-    account:parsedPath.account, network, path:parsedPath.path }));
+    account:parsedPath.account, network, path:parsedPath.path,
+    coinType:parsedPath.coinType }));
   await savePrefs({ network, account:parsedPath.account });
   return saveMaterialAndUnlock({ passphrase, material, replaceExisting });
 }
@@ -497,6 +575,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         'KAT_UI_TOUCH', 'KAT_UI_SET_AUTOLOCK', 'KAT_UI_SET_DISPLAY_MODE', 'KAT_UI_DISCONNECT_ALL',
         'KAT_UI_DISCONNECT_SITE', 'KAT_UI_RECORD_DESKTOP_SITE',
         'KAT_UI_SEND_PREPARE', 'KAT_UI_SEND_CONFIRM', 'KAT_UI_SEND_CANCEL',
+        'KAT_UI_SET_UI_NETWORK',
+        'KAT_UI_BTC_SEND_PREPARE', 'KAT_UI_BTC_SEND_CONFIRM', 'KAT_UI_BTC_SEND_CANCEL',
         'KAT_UI_MARKET_PREPARE', 'KAT_UI_MARKET_CONFIRM', 'KAT_UI_MARKET_CANCEL'];
       if (msg && uiTypes.includes(msg.type)) {
         if (!fromExtensionUi) return sendResponse(UNAUTHORIZED_STATE);
@@ -617,6 +697,119 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             }
             notifyTabs('accountsChanged', [walletInfo.addresses[walletInfo.network]]);
             return sendResponse({ ok:true, result:{ wallet:walletInfo } });
+          }
+          case 'KAT_UI_SET_UI_NETWORK': {
+            // Network selector (DeWayn 2026-12-26): switching must
+            // actually work. Only LIVE networks are selectable —
+            // locked/not-configured rows are refused here, not just
+            // greyed in the UI. The choice persists in prefs
+            // (non-secret). A switch cancels any in-flight send
+            // draft on either network, with the cancellation
+            // reported so the UI can show the notice.
+            if (!isSelectableNetwork(msg.uiNetwork)) {
+              return sendResponse({ ok:false, error:'NETWORK_NOT_SELECTABLE',
+                detail:'That network is NOT LIVE in this build and cannot be selected.' });
+            }
+            const prev = await loadPrefs();
+            const changed = prev.uiNetwork !== msg.uiNetwork;
+            const cancelledDrafts = [];
+            if (changed && pendingInternalSend) { pendingInternalSend = null; cancelledDrafts.push('kat'); }
+            if (changed && pendingBtcSend) { pendingBtcSend = null; cancelledDrafts.push('btc'); }
+            await savePrefs({ uiNetwork: msg.uiNetwork });
+            if (walletInfo) walletInfo.uiNetwork = msg.uiNetwork;
+            touchSession(true);
+            return sendResponse({ ok:true, result:{ uiNetwork: msg.uiNetwork,
+              changed, cancelledDrafts,
+              network: uiNetwork(msg.uiNetwork) } });
+          }
+          case 'KAT_UI_BTC_SEND_PREPARE': {
+            // Bitcoin Testnet send: build from LIVE Esplora UTXOs
+            // for the tb1p address only. Nothing signed here — the
+            // popup reviews the exact send, a separate CONFIRM
+            // signs + broadcasts. KAT UTXOs are never consulted.
+            if (vault.locked || !walletInfo || walletInfo.kind !== 'bip39'
+                || !walletInfo.btcTest || !activeBtcSignerFns) {
+              return sendResponse({ ok:false, error:'VAULT_LOCKED' });
+            }
+            touchSession(true);
+            const account = walletInfo.btcTest.address;
+            const amountSat = parseKatAmount(msg.amountBtc);
+            if (amountSat === null) {
+              return sendResponse({ ok:false, error:'BAD_AMOUNT',
+                detail:'Enter an amount like 0.001 (max 8 decimals).' });
+            }
+            const feeRateSatPerVb = Number(msg.feeRateSatPerVb ?? 1);
+            const st = await fetchEsploraAddressState({ address: account });
+            if (!st.ok || !st.utxos) {
+              return sendResponse({ ok:false, error:'ESPLORA_UNREACHABLE',
+                detail:'Bitcoin Testnet data unreachable (' + (st.error || 'UNKNOWN')
+                  + ') — nothing signed.' });
+            }
+            let built;
+            try {
+              built = buildBtcTestnetSend({ account,
+                destination: String(msg.destination || '').trim(),
+                amountSat, feeRateSatPerVb, utxos: st.utxos });
+            } catch (e) {
+              return sendResponse({ ok:false,
+                error: e.code || 'BTC_SEND_PREPARE_FAILED',
+                detail: e.detail || 'Send preparation failed — nothing signed.' });
+            }
+            const id = hex(crypto.getRandomValues(new Uint8Array(16)));
+            pendingBtcSend = { id, built, account,
+              expiresAt: Date.now() + 300000 };
+            touchSession(true);
+            return sendResponse({ ok:true, result: {
+              sendId: id, network: 'btcTest',
+              destination: built.destination, amountSat: built.amountSat,
+              feeSat: built.feeSat, vsize: built.vsize,
+              feeRateSatPerVb: built.feeRateSatPerVb,
+              changeSat: built.changeSat, expiresAt: pendingBtcSend.expiresAt,
+              balanceSat: st.balanceSat, providerLabel: st.providerLabel } });
+          }
+          case 'KAT_UI_BTC_SEND_CANCEL': {
+            touchSession(true);
+            if (pendingBtcSend && msg.sendId === pendingBtcSend.id) {
+              pendingBtcSend = null;
+            }
+            return sendResponse({ ok:true, result:{ cancelled:true } });
+          }
+          case 'KAT_UI_BTC_SEND_CONFIRM': {
+            const pending = pendingBtcSend;
+            pendingBtcSend = null; // single-use, whatever happens
+            if (!pending || msg.sendId !== pending.id) {
+              return sendResponse({ ok:false, error:'NO_PENDING_SEND' });
+            }
+            if (vault.locked || !activeBtcSignerFns || !walletInfo
+                || walletInfo.btcTest?.address !== pending.account) {
+              return sendResponse({ ok:false, error:'VAULT_LOCKED' });
+            }
+            if (pending.expiresAt <= Date.now()) {
+              return sendResponse({ ok:false, error:'PAYLOAD_EXPIRED' });
+            }
+            touchSession(true);
+            let signed;
+            try {
+              signed = await activeBtcSignerFns.signBtcTestnetSend(pending.built);
+            } catch (e) {
+              touchSession(true);
+              return sendResponse({ ok:false,
+                error: /^[A-Z][A-Z0-9_]{2,60}$/.test(e.message ?? '')
+                  ? e.message : 'SIGNER_FAILED_FAIL_CLOSED' });
+            }
+            touchSession(true);
+            const bc = await broadcastEsploraTx({ txHex: signed.txHex });
+            touchSession(true);
+            if (!bc.ok) {
+              return sendResponse({ ok:false, error:'BROADCAST_FAILED',
+                detail:'Signed tx ' + signed.txid + ' was not relayed ('
+                  + bc.error + '). Nothing is in the mempool yet.',
+                result:{ txid: signed.txid, broadcast:false } });
+            }
+            return sendResponse({ ok:true, result: {
+              txid: bc.txid, broadcast:true, provider: bc.provider,
+              network: 'btcTest', destination: signed.destination,
+              amountSat: signed.amountSat, feeSat: signed.feeSat } });
           }
           case 'KAT_UI_VIEW_PHRASE': {
             const unlocked = await getKeystore().unlock({
