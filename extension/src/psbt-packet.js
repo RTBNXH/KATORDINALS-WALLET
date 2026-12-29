@@ -62,8 +62,8 @@ export const PSBT_PACKET_CHAINS = Object.freeze(['kat-regtest', 'kat-testnet']);
 export const FORGE_ACTIONS = Object.freeze(['etch', 'mint', 'inscribe']);
 export const FORGE_SIGHASH_TYPES = Object.freeze([0, 1]); // DEFAULT, ALL
 // Locked: inscribe service fee 0.05 KAT/KB (1 KB=1000 B
-// => 5000 sat/byte) + network sat/vB (2026-12-17); etch
-// 0.001 KAT flat (100000 sat) + network (DeWayn, 2026-12-18,
+// => 5000 Katoshi/byte) + network Katoshi/vB (2026-12-17); etch
+// 0.001 KAT flat (100000 Katoshi) + network (DeWayn, 2026-12-18,
 // superseding 25 KAT);
 // mint network fee only, no service fee. The etch recipient is
 // pinned in the wallet: a portal-supplied different recipient is
@@ -225,7 +225,7 @@ function validateForgeMeta(forge) {
     if (badRate) return 'PSBT_BAD_FEE_RATE';
     if (forge.action === 'etch') {
       if (forge.runeId !== undefined) return 'PSBT_BAD_FORGE';
-      // Exact 0.001 KAT (100000 sat) to the wallet-pinned recipient.
+      // Exact 0.001 KAT (100000 Katoshi) to the wallet-pinned recipient.
       if (forge.serviceFeeSat !== FORGE_ETCH_SERVICE_SAT
         || forge.serviceFeeRecipient !== FORGE_ETCH_SERVICE_RECIPIENT) {
         return 'PSBT_BAD_FORGE_SERVICE_FEE';
@@ -354,7 +354,7 @@ function validateMarketMeta(m, now) {
   if (!Number.isSafeInteger(m.priceSat) || m.priceSat < 330) {
     return 'PSBT_BAD_MARKET_PRICE';
   }
-  // Fee output must be non-dust P2TR (>=330 sat): price >= 22,000 sat.
+  // Fee output must be non-dust P2TR (>=330 Katoshi): price >= 22,000 Katoshi.
   if (m.marketFeeSat !== marketFeeSatForPrice(m.priceSat)) {
     return 'PSBT_BAD_MARKET_FEE';
   }
@@ -942,7 +942,7 @@ export function validatePsbtPacket(p, now = Date.now()) {
     ? 'BIP340 ownership proof (no transaction is signed)'
     : sighashType === 0 ? 'DEFAULT (0x00, commits to all inputs/outputs)'
     : 'ALL (0x01, commits to all inputs/outputs)';
-  const kat = (sat) => (sat / 1e8).toFixed(8) + ' KAT (' + sat + ' sat)';
+  const kat = (sat) => (sat / 1e8).toFixed(8) + ' KAT (' + sat + ' Katoshi)';
   const marketLines = market ? [
     'MARKET ' + market.action.toUpperCase()
       + ' — KAT TESTNET ONLY (tkat1, no real funds)',
@@ -951,19 +951,19 @@ export function validatePsbtPacket(p, now = Date.now()) {
       + (market.asset.kind === 'rune'
         ? ' amount ' + market.asset.runeAmount + ' (raw units)' : '')
       + ' at ' + market.asset.txid + ':' + market.asset.vout
-      + ' (' + market.asset.amountSat + ' sat postage)',
+      + ' (' + market.asset.amountSat + ' Katoshi postage)',
     'Price: ' + kat(market.priceSat) + ' to seller ' + market.seller,
     'Market fee (1.5%): ' + kat(market.marketFeeSat)
       + ' to ' + market.marketFeeRecipient,
     ...(market.action === 'buy' ? [
       'Buyer: ' + market.buyer + ' (you)',
       'Network fee: ' + kat(p.feeSat) + ' at '
-        + market.feeRateSatPerVb + ' sat/vB',
+        + market.feeRateSatPerVb + ' Katoshi/vB',
       'TOTAL you pay: ' + kat(market.totalSat)
         + ' (price + market fee + network fee)',
       'Asset output returns to you with dummy+postage '
-        + outputs[0].amountSat + ' sat; change '
-        + (change ? change.amountSat + ' sat back to you' : 'none'),
+        + outputs[0].amountSat + ' Katoshi; change '
+        + (change ? change.amountSat + ' Katoshi back to you' : 'none'),
       'Seller signature (0x83) is verified by this wallet before signing',
       'Listing expires: ' + new Date(market.listingExpiresAt).toISOString(),
     ] : market.action === 'list' ? [
@@ -998,62 +998,62 @@ export function validatePsbtPacket(p, now = Date.now()) {
             + ' offset ' + (forge.terms.offsetStart ?? 'open') + '..'
             + (forge.terms.offsetEnd ?? 'open') : ' no mint terms')
           + (forge.turbo ? ' turbo' : '')
-          + ' postage ' + forge.postageSat + ' sat to your wallet (rune-bearing)'
-          + ' service fee 0.001 KAT (' + forge.serviceFeeSat + ' sat) to '
+          + ' postage ' + forge.postageSat + ' Katoshi to your wallet (rune-bearing)'
+          + ' service fee 0.001 KAT (' + forge.serviceFeeSat + ' Katoshi) to '
           + forge.serviceFeeRecipient
-          + ' network fee rate ' + forge.feeRateSatPerVb + ' sat/vB'
+          + ' network fee rate ' + forge.feeRateSatPerVb + ' Katoshi/vB'
           + ' single-tx testnet etch (no name-commitment tx; indexer-enforced uniqueness)'
         : forge.action === 'mint'
         ? 'Mint rune id: ' + forge.runeId
-          + ' postage ' + forge.postageSat + ' sat to your wallet (rune-bearing)'
-          + ' no service fee; network fee rate ' + forge.feeRateSatPerVb + ' sat/vB'
+          + ' postage ' + forge.postageSat + ' Katoshi to your wallet (rune-bearing)'
+          + ' no service fee; network fee rate ' + forge.feeRateSatPerVb + ' Katoshi/vB'
         : 'Inscribe ' + forge.phase.toUpperCase() + ': ' + forge.contentType
           + ' ' + forge.payloadBytes + ' bytes content sha256 ' + forge.contentHash
           + (forge.name ? ' name ' + forge.name : '')
-          + ' postage ' + forge.postageSat + ' sat reveal fee rate '
-          + forge.feeRateSatPerVb + ' sat/vB',
+          + ' postage ' + forge.postageSat + ' Katoshi reveal fee rate '
+          + forge.feeRateSatPerVb + ' Katoshi/vB',
       ...(forge.action === 'inscribe' && forge.phase === 'commit'
         ? ['Commit address: derived in this wallet from your key + exact payload (shown after prepare)']
         : []),
       'Destination: ' + forge.destination]
       : transfer ? ['SEND KAT — KAT TESTNET ONLY (tkat1, no real funds)',
-        'Send ' + transfer.amountSat + ' sat (' + (transfer.amountSat / 1e8).toFixed(8)
+        'Send ' + transfer.amountSat + ' Katoshi (' + (transfer.amountSat / 1e8).toFixed(8)
           + ' KAT) to ' + transfer.destination,
-        'Network fee rate ' + transfer.feeRateSatPerVb + ' sat/vB']
+        'Network fee rate ' + transfer.feeRateSatPerVb + ' Katoshi/vB']
       : runeTransfer ? ['SEND RUNES — KAT TESTNET ONLY (tkat1, no real funds)',
         'Send ' + runeTransfer.amount + ' raw units of rune '
           + (runeTransfer.name ? runeTransfer.name + ' ' : '')
           + '(' + runeTransfer.runeId + ') to ' + runeTransfer.destination,
-        'Destination postage ' + runeTransfer.postageSat + ' sat'
+        'Destination postage ' + runeTransfer.postageSat + ' Katoshi'
           + (runeTransfer.runeChangeSat
             ? '; rune change (remainder/other runes) returns to you with '
-              + runeTransfer.runeChangeSat + ' sat postage'
+              + runeTransfer.runeChangeSat + ' Katoshi postage'
             : '; no rune remainder'),
-        'Network fee rate ' + runeTransfer.feeRateSatPerVb + ' sat/vB']
+        'Network fee rate ' + runeTransfer.feeRateSatPerVb + ' Katoshi/vB']
       : market ? marketLines
       : ['Chain: ' + p.chainId]),
     ...inputs.map((i, n) => 'Input ' + (n + 1) + ': ' + i.txid + ':' + i.vout
-      + ' ' + i.amountSat + ' sat' + (i.address ? ' from ' + i.address : '')
+      + ' ' + i.amountSat + ' Katoshi' + (i.address ? ' from ' + i.address : '')
       + (i.role ? ' [' + i.role + ']' : '')
       + (i.inscribed ? ' [INSCRIBED]' : '') + (i.locked ? ' [LOCKED]' : '')),
     ...outputs.map((o) => o.role === 'opreturn'
       ? 'OP_RETURN: ' + (o.dataHex.length / 2) + ' bytes data ' + o.dataHex.slice(0, 64)
-        + (o.dataHex.length > 64 ? '…' : '') + ' (0 sat)'
+        + (o.dataHex.length > 64 ? '…' : '') + ' (0 Katoshi)'
       : o.role === 'commit'
         ? 'Commit output: ' + o.amountSat
-          + ' sat to wallet-derived inscription commit address (postage + reveal fee reserve)'
+          + ' Katoshi to wallet-derived inscription commit address (postage + reveal fee reserve)'
         : o.role === 'forge-fee'
-          ? 'FORGE service fee: ' + o.amountSat + ' sat to ' + o.address
+          ? 'FORGE service fee: ' + o.amountSat + ' Katoshi to ' + o.address
           : (o.role === 'change' ? 'Change: '
             : o.role === 'destination' ? 'Destination output: '
             : o.role === 'asset' ? 'Asset output: '
             : o.role === 'seller-payment' ? 'Seller payment: '
             : o.role === 'market-fee' ? 'Market fee: '
             : o.role === 'rune-change' ? 'Rune change: ' : 'Send ')
-          + o.amountSat + ' sat to ' + o.address),
+          + o.amountSat + ' Katoshi to ' + o.address),
     ...(forge && !change ? ['Change: none (all value to destination/fee)'] : []),
-    (isMarket ? 'Network fee: ' : 'Fee: ') + p.feeSat + ' sat',
-    'Inputs: ' + inputs.length + ' totalling ' + inSum + ' sat',
+    (isMarket ? 'Network fee: ' : 'Fee: ') + p.feeSat + ' Katoshi',
+    'Inputs: ' + inputs.length + ' totalling ' + inSum + ' Katoshi',
     'Sighash: ' + sighashLabel,
     ...(protectedInputs.length && !isMarket && !isRuneTransfer
       ? ['WARNING: ' + protectedInputs.length + ' inscribed/locked UTXO(s) in inputs'] : []),

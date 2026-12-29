@@ -54,6 +54,13 @@ export function parseStatus(json) {
     height: nonNegInt(json.height) ?? nonNegInt(json.indexerHeight),
     mempoolTx: nonNegInt(json.mempoolTx),
     peers: nonNegInt(json.peers),
+    bestHash: typeof json.bestHash === 'string' ? json.bestHash
+      : typeof json.bestblockhash === 'string' ? json.bestblockhash : null,
+    indexerHeight: nonNegInt(json.indexerHeight),
+    indexerLag: nonNegInt(json.indexerLag)
+      ?? (nonNegInt(json.height) !== null && nonNegInt(json.indexerHeight) !== null
+        ? Math.max(0, json.height - json.indexerHeight) : null),
+    inscriptions: nonNegInt(json.inscriptions) ?? nonNegInt(json.inscriptionCount),
     environment: typeof json.environment === 'string' ? json.environment : null,
   };
 }
@@ -498,4 +505,124 @@ export async function broadcastSignedTx({
   }
   return { ok: false, txid: null,
     error: errors.join(';').slice(0, 160) || 'broadcast-unreachable' };
+}
+
+
+// --- Gateway list (2026-12-29, portal parity) ---
+// Display-only cross-check, same three gateways the portal shows:
+// gateway1 = AWS primary (unsigned — no witness endpoint yet),
+// gateway2/3 = RAK read-only gateways with pinned Ed25519 witness
+// pubkeys. This list NEVER changes which gateway balance/send reads
+// use (fetchGatewayState above is untouched) and never blocks or
+// allows a broadcast; it only labels height/peers/lag/source and
+// warns when gateways disagree. RAK indexer parity is incomplete
+// (441 vs 944 inscriptions at install), so a secondary reporting
+// fewer inscriptions than the primary is labeled DEGRADED PARITY,
+// never presented as complete. Testnet only — mainnet not live.
+// 1 KAT = 100,000,000 Katoshi (display unit only).
+export const KAT_GENESIS_HASH =
+  '00000000099973128de7aa365e79c0ef1493fd8f1e7ece02b0d7e3ed18f4d878';
+export const KAT_GATEWAYS = Object.freeze([
+  Object.freeze({ id: 'gateway1', label: 'Gateway 1', primary: true,
+    base: STABLE_GATEWAY, witnessPubkey: null,
+    source: 'AWS primary · unsigned' }),
+  Object.freeze({ id: 'gateway2', label: 'Gateway 2', primary: false,
+    base: 'https://gateway2.8ie8ieengine.xyz',
+    witnessPubkey: 'de61b69009e0e3f63ff15b90df22b7123809be73f6abbbaa4560f1370a4d8433',
+    source: 'RAK read-only · witness pinned' }),
+  Object.freeze({ id: 'gateway3', label: 'Gateway 3', primary: false,
+    base: 'https://gateway3.8ie8ieengine.xyz',
+    witnessPubkey: '2892389f35abb4155dd6484aef5769717d84e735661a14166df53c9520164992',
+    source: 'RAK read-only · witness pinned' }),
+]);
+
+function canonicalJson(value) {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return '[' + value.map(canonicalJson).join(',') + ']';
+  return '{' + Object.keys(value).sort().map((k) =>
+    JSON.stringify(k) + ':' + canonicalJson(value[k])).join(',') + '}';
+}
+const hexBytes = (hex) => Uint8Array.from(
+  hex.match(/../g).map((h) => parseInt(h, 16)));
+function b64Bytes(b64) {
+  const bin = atob(b64);
+  return Uint8Array.from(bin, (c) => c.charCodeAt(0));
+}
+
+// VERIFIED only when the pinned pubkey, chain, genesis, gateway id
+// and expiry all match AND the Ed25519 signature checks out.
+// UNVERIFIED = this runtime lacks WebCrypto Ed25519 (labeled, never
+// faked). INVALID = a check that could run, failed.
+export async function verifyGatewayWitness(gateway, w, nowSec) {
+  const now = nowSec ?? Math.floor(Date.now() / 1000);
+  if (!w || typeof w !== 'object') return 'INVALID';
+  if (w.chain !== 'test' || w.genesisHash !== KAT_GENESIS_HASH
+      || w.gateway !== gateway.id || !gateway.witnessPubkey
+      || w.pubkey !== gateway.witnessPubkey || !w.sig) return 'INVALID';
+  if (typeof w.expiresAt === 'number' && w.expiresAt < now) return 'INVALID';
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle?.importKey) return 'UNVERIFIED';
+  const signed = { ...w };
+  delete signed.sig; delete signed.pubkey; delete signed.sigAlg;
+  try {
+    const key = await subtle.importKey('raw', hexBytes(gateway.witnessPubkey),
+      { name: 'Ed25519' }, false, ['verify']);
+    const ok = await subtle.verify({ name: 'Ed25519' }, key, b64Bytes(w.sig),
+      new TextEncoder().encode(canonicalJson(signed)));
+    return ok ? 'VERIFIED' : 'INVALID';
+  } catch { return 'UNVERIFIED'; }
+}
+
+// Probes /status on all three gateways (+ /witness on the pinned
+// secondaries). Returns rows for display plus a disagreement
+// warning: different best hash at the same height, or a height
+// gap > 5 between answering gateways (portal rule).
+export async function fetchGatewayList({
+  fetchImpl = fetch, timeoutMs = 4000, gateways = KAT_GATEWAYS,
+} = {}) {
+  const probe = async (gw) => {
+    const row = { id: gw.id, label: gw.label, base: gw.base,
+      source: gw.source, primary: !!gw.primary, ok: false,
+      height: null, peers: null, lag: null, inscriptions: null,
+      bestHash: null,
+      witness: gw.witnessPubkey ? 'UNVERIFIED' : 'UNSIGNED', error: null };
+    try {
+      const s = parseStatus(await getJson(fetchImpl, gw.base + '/status', timeoutMs));
+      if (!s) { row.error = 'bad-status'; return row; }
+      if (s.chain !== 'test') { row.error = 'chain-not-test'; return row; }
+      row.height = s.height; row.peers = s.peers; row.lag = s.indexerLag;
+      row.inscriptions = s.inscriptions; row.bestHash = s.bestHash;
+      row.ok = true;
+      if (gw.witnessPubkey) {
+        try {
+          const w = await getJson(fetchImpl, gw.base + '/witness', timeoutMs);
+          row.witness = await verifyGatewayWitness(gw, w);
+          if (row.witness === 'INVALID') {
+            row.ok = false; row.error = 'witness-invalid';
+          }
+        } catch { row.witness = 'UNVERIFIED'; }
+      }
+      return row;
+    } catch (e) { row.error = errName(e); return row; }
+  };
+  const rows = await Promise.all(gateways.map(probe));
+  const good = rows.filter((r) => r.ok && r.height !== null);
+  let disagreement = false, warning = null;
+  for (const a of good) for (const b of good) {
+    if (a.height === b.height && a.bestHash && b.bestHash
+        && a.bestHash !== b.bestHash) disagreement = true;
+  }
+  const heights = good.map((r) => r.height);
+  const gap = heights.length ? Math.max(...heights) - Math.min(...heights) : 0;
+  if (gap > 5) disagreement = true;
+  if (disagreement) {
+    warning = 'WARNING: GATEWAYS DISAGREE — '
+      + (gap > 5 ? 'height gap ' + gap + ' > 5' : 'different best hash at same height')
+      + '. Treat gateway data as unverified.';
+  }
+  const primary = rows.find((r) => r.primary);
+  const degraded = !!(primary?.ok && primary.inscriptions !== null
+    && rows.some((r) => !r.primary && r.ok && r.inscriptions !== null
+      && r.inscriptions < primary.inscriptions));
+  return { gateways: rows, disagreement, warning, degradedParity: degraded };
 }

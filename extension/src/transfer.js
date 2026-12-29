@@ -9,7 +9,7 @@
 // retry only if that order cannot fund, mirroring core
 // selectCardinal). Fee is exact key-path vsize x rate; dust change
 // folds into the fee only by re-pricing the rate-checked packet
-// (change < 330 sat is dropped and the packet is rebuilt without
+// (change < 330 Katoshi is dropped and the packet is rebuilt without
 // a change output at the same rate — fee stays exact).
 // Import layout: ../../core resolves in the repo (extension/src)
 // and in desktop/Android www (extension/src + core/src siblings);
@@ -32,7 +32,7 @@ const byLargest = (a, b) => b.valueSat - a.valueSat
 
 // Dry-run plain-send selection with exclusion proof (same shape as
 // core selectCardinal): eligible inputs in preference order, plus
-// excludedProtected / excludedDescendant {count, sat, outpoints}.
+// excludedProtected / excludedDescendant {count, Katoshi, outpoints}.
 // opts.excludeOutpoints: extra outpoints known protected from
 // portfolio data (runeOutpoints / inscription locations) even when
 // the UTXO object itself carries no rune/inscription fields.
@@ -86,11 +86,11 @@ export function buildTransferPacket({
   }
   if (!Number.isSafeInteger(amountSat) || amountSat < TRANSFER_DUST_SAT) {
     throw fail('PSBT_BAD_TRANSFER_AMOUNT',
-      'amount must be at least 330 sat (0.00000330 KAT)');
+      'amount must be at least 330 Katoshi (0.00000330 KAT)');
   }
   if (typeof feeRateSatPerVb !== 'number' || !Number.isFinite(feeRateSatPerVb)
       || feeRateSatPerVb <= 0 || feeRateSatPerVb > 1000) {
-    throw fail('PSBT_BAD_FEE_RATE', 'fee rate must be 0.1–1000 sat/vB');
+    throw fail('PSBT_BAD_FEE_RATE', 'fee rate must be 0.1–1000 Katoshi/vB');
   }
   // Portfolio-known protected outpoints (rune-bearing / inscribed)
   // are excluded even if the UTXO objects carry no such fields.
@@ -167,8 +167,8 @@ export function buildTransferPacket({
       outputs: [{ role: 'payment' }, { role: 'change' }], sighashType: 0 }),
     feeRateSatPerVb);
   throw withProof(fail('INSUFFICIENT_TESTNET_FUNDS',
-    'spendable ' + inSum + ' sat, need about ' + need
-    + ' sat (amount + network fee); ' + counts
+    'spendable ' + inSum + ' Katoshi, need about ' + need
+    + ' Katoshi (amount + network fee); ' + counts
     + '; protected/inscription/rune/domain UTXOs, immature coinbase '
     + 'and too-deep chain inputs are never spent — nothing sent'));
 }
@@ -177,7 +177,7 @@ function packet({ account, destination, amountSat, feeRateSatPerVb,
   inputs, changeSat, feeSat, now, nonce }) {
   if (feeSat > 1000000) {
     const e = new Error('FEE_TOO_HIGH'); e.code = 'FEE_TOO_HIGH';
-    e.detail = 'fee ' + feeSat + ' sat exceeds the wallet cap — nothing sent';
+    e.detail = 'fee ' + feeSat + ' Katoshi exceeds the wallet cap — nothing sent';
     throw e;
   }
   const outputs = [{ role: 'payment', address: destination, amountSat }];
@@ -196,7 +196,7 @@ function packet({ account, destination, amountSat, feeRateSatPerVb,
   };
 }
 
-// Parse a user-entered KAT amount ("1.5") to exact satoshis.
+// Parse a user-entered KAT amount ("1.5") to exact Katoshi.
 // Rejects exponent/negative/>8 decimals — no float rounding.
 export function parseKatAmount(text) {
   const m = /^(\d+)(?:\.(\d{1,8}))?$/.exec(String(text ?? '').trim());
@@ -273,7 +273,7 @@ export function buildRuneTransferPacket({
   const amount = BigInt(amountRaw);
   if (typeof feeRateSatPerVb !== 'number' || !Number.isFinite(feeRateSatPerVb)
       || feeRateSatPerVb <= 0 || feeRateSatPerVb > 1000) {
-    throw fail('PSBT_BAD_FEE_RATE', 'fee rate must be 0.1–1000 sat/vB');
+    throw fail('PSBT_BAD_FEE_RATE', 'fee rate must be 0.1–1000 Katoshi/vB');
   }
   if (!runeOutpointsKnown || !Array.isArray(runeOutpoints)) {
     throw fail('RUNE_OUTPOINTS_UNKNOWN',
