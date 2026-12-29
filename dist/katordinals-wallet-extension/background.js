@@ -19,7 +19,8 @@ import { buildBtcTestnetSend, signBtcTestnetSend } from './src/btc-send.js';
 import { signForgePsbt, prepareForgePsbt, signTransferPsbt, prepareTransferPsbt, signRuneTransferPsbt, prepareRuneTransferPsbt } from './src/forge-psbt.js';
 import { signMarketPsbt, prepareMarketPsbt } from './src/market-psbt.js';
 import { buildTransferPacket, parseKatAmount, buildRuneTransferPacket, parseRuneDisplayAmount } from './src/transfer.js';
-import { fetchGatewayPortfolio, broadcastSignedTx } from './src/gateway.js';
+import { fetchGatewayPortfolio, broadcastSignedTx, requireValueGate } from './src/gateway.js';
+import { classifyUtxo, hasClassificationEvidence } from './core/src/kat-utxo-swaps.js';
 import {
   AUTO_LOCK_ALARM, AUTO_LOCK_OPTIONS, DEFAULT_AUTO_LOCK_MINUTES,
   HEARTBEAT_MS, PendingRequestQueue,
@@ -62,6 +63,57 @@ const pendingQueue=new PendingRequestQueue();
 const touchDebouncer=createTouchDebouncer({});
 // Separated state: a legacy katMain pref is coerced to KAT Testnet
 // (tkat1, the default) and rewritten; no mainnet state is carried over.
+
+// KAT-2026-011/022: fresh witness-bound gate before any KAT signing
+// (send / market buy-list-cancel / dapp PSBT). Broadcast re-gates
+// inside broadcastSignedTx. Blocked = nothing signed.
+async function valueGateBlock() {
+  if (walletInfo?.network !== 'katTest') return null; // regtest: no gateway
+  try {
+    const { gate } = await requireValueGate({});
+    return gate.allowed ? null : gate.reason;
+  } catch (e) { return 'gateway probe failed: ' + (e?.message || e); }
+}
+
+
+// KAT-2026-015: packet cardinal inputs cross-checked against the
+// indexer portfolio. Unflagged inputs that are rare-sat/rune/domain/
+// inscription-bearing, unclassified (no classification evidence), or
+// unknown to the indexer block signing. Flagged inscribed/locked
+// inputs are the intentional asset/rune inputs and stay exempt.
+async function packetProtectedBlock(inputs, account) {
+  const cardinal = (Array.isArray(inputs) ? inputs : [])
+    .filter((i) => i && !i.inscribed && !i.locked);
+  if (!cardinal.length) return null;
+  const pf = await fetchGatewayPortfolio({ address: account })
+    .catch(() => null);
+  if (!pf?.ok || !pf.portfolio)
+    return 'indexer portfolio unreachable — UTXO classification unknown';
+  if (pf.portfolio.utxosTruncated)
+    return 'indexer UTXO list truncated — classification incomplete';
+  const byOutpoint = new Map((pf.portfolio.utxos || [])
+    .filter((u) => u && /^[0-9a-f]{64}$/.test(u.txid ?? ''))
+    .map((u) => [u.txid + ':' + u.vout, u]));
+  const assetOutpoints = new Set([
+    ...(pf.portfolio.runeOutpoints || []).map((o) => o.txid + ':' + o.vout),
+    ...(pf.portfolio.inscriptions || [])
+      .filter((i) => i.location)
+      .map((i) => i.location.txid + ':' + i.location.vout),
+  ]);
+  for (const i of cardinal) {
+    const op = i.txid + ':' + i.vout;
+    if (assetOutpoints.has(op))
+      return 'input ' + op + ' carries a rune/inscription';
+    const u = byOutpoint.get(op);
+    if (!u) return 'input ' + op + ' unknown to indexer (unclassified)';
+    if (!hasClassificationEvidence(u))
+      return 'input ' + op + ' unclassified by indexer';
+    if (classifyUtxo({ ...u, amountSat: u.valueSat }) !== 'cardinal')
+      return 'input ' + op + ' is protected (rare-sat/asset/unclassified)';
+  }
+  return null;
+}
+
 async function loadPrefs(){try{const o=await chrome.storage.local.get(PREFS_KEY);const v=o?.[PREFS_KEY];const prefs={network:['katTest','katRegtest'].includes(v?.network)?v.network:'katTest',account:Number.isInteger(v?.account)&&v.account>=0&&v.account<1000?v.account:0,autoLockMinutes:normalizeAutoLock(v?.autoLockMinutes),displayMode:normalizeDisplayMode(v?.displayMode),uiNetwork:normalizeUiNetwork(v?.uiNetwork),katCoin:[1,3001].includes(v?.katCoin)?v.katCoin:null};autoLockMinutes=prefs.autoLockMinutes;displayMode=prefs.displayMode;if(v&&(v.network!==prefs.network||v.autoLockMinutes!==prefs.autoLockMinutes||v.displayMode!==prefs.displayMode||v.uiNetwork!==prefs.uiNetwork))await chrome.storage.local.set({[PREFS_KEY]:prefs}).catch(()=>{});return prefs;}catch{return {network:'katTest',account:0,autoLockMinutes,displayMode,uiNetwork:'katTest',katCoin:null};}}
 async function savePrefs(patch){const prefs={...(await loadPrefs()),...patch};prefs.autoLockMinutes=normalizeAutoLock(prefs.autoLockMinutes);prefs.displayMode=normalizeDisplayMode(prefs.displayMode);autoLockMinutes=prefs.autoLockMinutes;displayMode=prefs.displayMode;await chrome.storage.local.set({[PREFS_KEY]:prefs});return prefs;}
 // Display mode: 'popup' (toolbar popup) or 'sidepanel' (sidebar stays
@@ -886,6 +938,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             return sendResponse(decided);
           }
           case 'KAT_CONFIRM_FROM_UI': {
+            if (msg.userApproved === true) {
+              const blocked = await valueGateBlock();
+              if (blocked) return sendResponse({ ok:false,
+                error:'GATEWAY_VALUE_GATE_BLOCKED',
+                detail:'Gateway check failed: ' + blocked
+                  + ' — nothing signed.' });
+            }
             // Touch across approve -> sign -> final: approve restarts
             // the idle window so a slow sign cannot expire mid-sign,
             // final restarts it from completion (signer error too —
@@ -1030,6 +1089,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
               return sendResponse({ ok:false, error:'PAYLOAD_EXPIRED' });
             }
             touchSession(true); // approve
+            const sendBlocked = await valueGateBlock();
+            if (sendBlocked) {
+              return sendResponse({ ok:false,
+                error:'GATEWAY_VALUE_GATE_BLOCKED',
+                detail:'Gateway check failed: ' + sendBlocked
+                  + ' — nothing signed, nothing broadcast.' });
+            }
             let signed;
             try {
               signed = pending.kind === 'rune'
@@ -1086,6 +1152,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             if (!validated.ok) return sendResponse(validated);
             const m = validated.fields.market;
             if (!m) return sendResponse({ ok:false, error:'PSBT_BAD_MARKET' });
+            const protBlocked = await packetProtectedBlock(
+              validated.fields.inputs, account);
+            if (protBlocked) return sendResponse({ ok:false,
+              error:'PSBT_PROTECTED_INPUT',
+              detail: protBlocked + ' — nothing signed.' });
             if ((m.action === 'list' || m.action === 'cancel') && m.seller !== account) {
               return sendResponse({ ok:false, error:'PSBT_MARKET_NOT_SELLER' });
             }
@@ -1139,6 +1210,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
               return sendResponse({ ok:false, error:'PAYLOAD_EXPIRED' });
             }
             touchSession(true); // approve
+            const marketBlocked = await valueGateBlock();
+            if (marketBlocked) {
+              return sendResponse({ ok:false,
+                error:'GATEWAY_VALUE_GATE_BLOCKED',
+                detail:'Gateway check failed: ' + marketBlocked
+                  + ' — nothing signed.' });
+            }
             try {
               const signed = await activeSignerFns.signMarketPsbt(pending.fields); // sign
               touchSession(true); // final
@@ -1207,6 +1285,22 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         return sendResponse(out.authorized === false && out.state === 'DISCONNECTED'
           ? { ok: true, result: { disconnected: true, origin: out.origin } }
           : { ok: false, error: 'UNAUTHORIZED' });
+      }
+      if (msg.method === 'kat_signPsbt'
+          || msg.method === 'kat_signMarketPsbt') {
+        let pkt = msg.params?.packet;
+        if (msg.method === 'kat_signMarketPsbt') {
+          const tr = marketParamsToPacket(msg.params);
+          if (!tr.ok) return sendResponse(tr);
+          pkt = tr.packet;
+        }
+        const acct = walletInfo?.addresses?.katTest;
+        if (!acct) return sendResponse(UNAUTHORIZED_STATE);
+        const protBlocked = pkt?.chainId === 'kat-testnet'
+          ? await packetProtectedBlock(pkt?.inputs, acct) : null;
+        if (protBlocked) return sendResponse({ ok:false,
+          error:'PSBT_PROTECTED_INPUT',
+          detail: protBlocked + ' — nothing signed.' });
       }
       const result = await vault.handlePageMessage(
         { id: msg.id, method: msg.method, params: msg.params },

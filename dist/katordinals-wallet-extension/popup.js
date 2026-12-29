@@ -4,7 +4,7 @@
 import { generateMnemonic, validateMnemonic, normalizeMnemonic, diagnoseMnemonic, katAddressesForMnemonic, parseKatPath, parseBip86Path, bip86Path, walletNetworkAddresses } from './src/kat-core.js';
 import { buildRestorePreview } from './src/restore-accounts.js';
 import { bootRoute } from './src/vault-lifecycle.js';
-import { fetchGatewayState, fetchGatewayPortfolio, formatKat } from './src/gateway.js';
+import { fetchGatewayState, fetchGatewayPortfolio, fetchGatewayList, formatKat } from './src/gateway.js';
 import { UI_NETWORKS, uiNetwork, normalizeUiNetwork } from './src/networks.js';
 import { fetchEsploraAddressState, fetchEsploraFeeEstimates } from './src/esplora.js';
 import qrcode from './src/qrcode.js';
@@ -201,6 +201,7 @@ function renderDashboard(){
 // desktop restart). UNKNOWN/offline on any failure — never a
 // hardcoded or invented amount. Polls ~15s while unlocked.
 let gatewayState=null,gatewayInFlight=false,gatewayLastFetch=0,gatewayAddress=null;
+let gatewayListState=null,gatewayListInFlight=false,gatewayListLastFetch=0;
 let portfolioState=null,portfolioInFlight=false,pendingSendId=null;
 function renderGateway(){
   const bal=$('dash-balance'),label=$('dash-balance-label'),line=$('dash-gateway-status');
@@ -224,6 +225,39 @@ function renderGateway(){
     label.textContent='Testnet balance UNKNOWN — connecting to the read-only gateway…';
   }
   renderAssetPanel();
+}
+
+// Gateway list (portal parity): gateway1 AWS primary unsigned,
+// gateway2/3 RAK witness-pinned. Display only — balance/send still
+// read the single gateway above; disagreement is a warning label,
+// not a gate. All strings via textContent.
+function renderGatewayList(){
+  const box=$('dash-gateway-list');if(!box)return;
+  const s=gatewayListState;
+  if(!s){box.textContent='Gateways: checking gateway1/2/3…';return;}
+  const lines=s.gateways.map((r)=>{
+    const host=r.base.replace('https://','');
+    if(!r.ok)return r.label+' · '+r.source+' · '+host+' — UNREACHABLE'
+      +(r.error?' ('+r.error+')':'')+' · height UNKNOWN · peers UNKNOWN · lag UNKNOWN';
+    let line=r.label+' · '+r.source+' · witness '+r.witness+' · '+host
+      +' — height '+(r.height??'UNKNOWN')+' · peers '+(r.peers??'UNKNOWN')
+      +' · lag '+(r.lag??'UNKNOWN');
+    const primary=s.gateways.find((x)=>x.primary);
+    if(!r.primary&&primary?.inscriptions!=null&&r.inscriptions!=null
+        &&r.inscriptions<primary.inscriptions)
+      line+=' · DEGRADED PARITY (inscriptions '+r.inscriptions+' vs '+primary.inscriptions+')';
+    return line;
+  });
+  if(s.warning)lines.push(s.warning);
+  box.textContent='Gateways (KAT Testnet):\n'+lines.join('\n');
+  box.style.whiteSpace='pre-line';
+}
+async function refreshGatewayList(force=false){
+  if(gatewayListInFlight)return;
+  if(!force&&Date.now()-gatewayListLastFetch<15000)return;
+  gatewayListInFlight=true;gatewayListLastFetch=Date.now();
+  try{gatewayListState=await fetchGatewayList({});}catch{gatewayListState=null;}
+  gatewayListInFlight=false;renderGatewayList();
 }
 function assetTab(){return document.querySelector?.('.asset-tab.on')?.dataset.tab||'assets';}
 // Live portfolio tabs: Assets / Inscriptions / Runes / Activity.
@@ -465,10 +499,13 @@ async function refreshGateway(force=false){
   const addr=state.wallet?.addresses?.[net]||'';
   if(net!=='katTest'||!/^tkat1[a-z0-9]+$/.test(addr)){
     gatewayState={ok:false,gateway:null,height:null,mempoolTx:null,balanceKat:null};
-    renderGateway();return;
+    gatewayListState=null;renderGateway();
+    const gl=$('dash-gateway-list');if(gl)gl.textContent='Gateways: KAT Testnet only.';
+    return;
   }
   if(!force&&addr===gatewayAddress&&Date.now()-gatewayLastFetch<15000)return;
   gatewayInFlight=true;gatewayAddress=addr;gatewayLastFetch=Date.now();
+  refreshGatewayList(force);
   try{gatewayState=await fetchGatewayState({address:addr});}
   catch{gatewayState={ok:false,gateway:null,height:null,mempoolTx:null,balanceKat:null};}
   gatewayInFlight=false;
@@ -505,14 +542,14 @@ function renderSignBreakdown(b){
   const line=(label,text)=>{const l=document.createElement('p');l.className='label';l.textContent=label;
     const v=document.createElement('p');v.className='mono';v.textContent=text;div.append(l,v);};
   if(b.market){
-    const m=b.market, kat=(sat)=>(sat/1e8).toFixed(8)+' KAT ('+sat+' sat)';
+    const m=b.market, kat=(sat)=>(sat/1e8).toFixed(8)+' KAT ('+sat+' Katoshi)';
     line('Asset',m.asset.kind+' '+m.asset.id+(m.asset.name?' ('+m.asset.name+')':'')
       +(m.asset.kind==='rune'?' · amount '+m.asset.runeAmount+' raw units':'')
-      +' · '+m.asset.txid+':'+m.asset.vout+' · '+m.asset.amountSat+' sat postage');
+      +' · '+m.asset.txid+':'+m.asset.vout+' · '+m.asset.amountSat+' Katoshi postage');
     line('Price',kat(m.priceSat)+' to seller '+m.seller);
     line('Market fee (1.5%)',kat(m.marketFeeSat)+' to '+m.marketFeeRecipient);
     if(m.action==='buy'){
-      line('Network fee',kat(b.feeSat)+' at '+m.feeRateSatPerVb+' sat/vB');
+      line('Network fee',kat(b.feeSat)+' at '+m.feeRateSatPerVb+' Katoshi/vB');
       line('TOTAL you pay',kat(m.totalSat)+' (price + market fee + network fee)');
       line('Buyer (you)',m.buyer);
     }
@@ -522,7 +559,7 @@ function renderSignBreakdown(b){
     line('Network','KAT TESTNET ONLY — tkat1 addresses, no real funds');
   }
   if(b.transfer){
-    line('Send',(b.transfer.amountSat/1e8).toFixed(8)+' KAT ('+b.transfer.amountSat+' sat)');
+    line('Send',(b.transfer.amountSat/1e8).toFixed(8)+' KAT ('+b.transfer.amountSat+' Katoshi)');
     line('Destination',b.transfer.destination);
     line('Network','KAT TESTNET ONLY — tkat1 addresses, no real funds');
   }
@@ -531,10 +568,10 @@ function renderSignBreakdown(b){
       +(b.runeTransfer.name?b.runeTransfer.name+' ':'')
       +'('+b.runeTransfer.runeId+')');
     line('Destination',b.runeTransfer.destination
-      +' · postage '+b.runeTransfer.postageSat+' sat');
+      +' · postage '+b.runeTransfer.postageSat+' Katoshi');
     line('Rune change',b.runeTransfer.runeChangeSat
       ?'Remainder/other runes return to you · postage '
-        +b.runeTransfer.runeChangeSat+' sat'
+        +b.runeTransfer.runeChangeSat+' Katoshi'
       :'None — full amount sent');
     line('Network','KAT TESTNET ONLY — tkat1 addresses, no real funds');
   }
@@ -557,32 +594,32 @@ function renderSignBreakdown(b){
         +(b.forge.name?' · '+b.forge.name:''));
     if(b.forgePrepare&&b.forgePrepare.commitAddress)line('Commit address (wallet-derived)',
       b.forgePrepare.commitAddress+' · reveal '+b.forgePrepare.revealVsize
-      +' vB · reveal fee '+b.forgePrepare.revealFeeSat+' sat · postage '
-      +b.forgePrepare.postageSat+' sat · reserve '+b.forgePrepare.reserveSat+' sat');
+      +' vB · reveal fee '+b.forgePrepare.revealFeeSat+' Katoshi · postage '
+      +b.forgePrepare.postageSat+' Katoshi · reserve '+b.forgePrepare.reserveSat+' Katoshi');
     if(b.forgePrepare&&b.forgePrepare.runestoneScriptHex)line('Runestone (wallet-derived)',
       b.forgePrepare.runestoneScriptHex+' · '+b.forgePrepare.vsize+' vB · network fee '
-      +b.forgePrepare.feeSat+' sat at '+b.forgePrepare.feeRateSatPerVb+' sat/vB · postage '
-      +b.forgePrepare.postageSat+' sat to your wallet (rune-bearing)');
+      +b.forgePrepare.feeSat+' Katoshi at '+b.forgePrepare.feeRateSatPerVb+' Katoshi/vB · postage '
+      +b.forgePrepare.postageSat+' Katoshi to your wallet (rune-bearing)');
     if(b.forge.action==='etch')line('FORGE service fee',
-      '0.001 KAT ('+b.forge.serviceFeeSat+' sat) to '+b.forge.serviceFeeRecipient);
+      '0.001 KAT ('+b.forge.serviceFeeSat+' Katoshi) to '+b.forge.serviceFeeRecipient);
     line('Network','KAT TESTNET ONLY — tkat1 addresses, no real funds');
     line('Destination',String(b.destination||b.forge.destination||'UNKNOWN'));
   }
   line('Chain',String(b.chainId));
-  line('Inputs ('+b.inputs.length+', '+b.inSumSat+' sat total)',
-    b.inputs.map((i,n)=>(n+1)+'. '+i.txid+':'+i.vout+' — '+i.amountSat+' sat'
+  line('Inputs ('+b.inputs.length+', '+b.inSumSat+' Katoshi total)',
+    b.inputs.map((i,n)=>(n+1)+'. '+i.txid+':'+i.vout+' — '+i.amountSat+' Katoshi'
       +(i.address?' from '+i.address:'')
       +(i.inscribed?' [INSCRIBED]':'')+(i.locked?' [LOCKED]':'')).join('\n'));
   line('Outputs',b.outputs.map(o=>o.role==='opreturn'
-    ?'OP_RETURN data ('+(o.dataHex.length/2)+' bytes): '+o.dataHex.slice(0,96)+(o.dataHex.length>96?'…':'')+' — 0 sat'
+    ?'OP_RETURN data ('+(o.dataHex.length/2)+' bytes): '+o.dataHex.slice(0,96)+(o.dataHex.length>96?'…':'')+' — 0 Katoshi'
     :o.role==='commit'?'Commit: '+o.amountSat
-      +' sat → wallet-derived commit address (postage + reveal fee reserve)'
+      +' Katoshi → wallet-derived commit address (postage + reveal fee reserve)'
     :(o.role==='forge-fee'?'FORGE service fee: ':o.role==='destination'?'Destination (postage, rune-bearing): ':o.role==='asset'?'Asset: ':o.role==='seller-payment'?'Seller payment: ':o.role==='market-fee'?'Market fee: ':o.role==='rune-change'?'Rune change (postage): ':o.role==='change'?'Change: ':'Send ')
-      +o.amountSat+' sat → '+o.address).join('\n'));
+      +o.amountSat+' Katoshi → '+o.address).join('\n'));
   if(b.forge||b.transfer||b.runeTransfer||b.market?.action==='buy')line('Change',b.changeAddress
-    ?b.changeSat+' sat back to your wallet '+b.changeAddress
+    ?b.changeSat+' Katoshi back to your wallet '+b.changeAddress
     :'None — all value goes to the destination and fee');
-  line('Network fee',b.feeSat+' sat');
+  line('Network fee',b.feeSat+' Katoshi');
   if(b.sighashLabel)line('Sighash',b.market?b.sighashLabel:b.sighashLabel+' — NONE/SINGLE/ANYONECANPAY are rejected');
   if(b.expiresAt)line('Expires',new Date(b.expiresAt).toLocaleString());
   box.append(div);
@@ -1150,15 +1187,15 @@ $('send-prepare').onclick=async()=>{
       +'\nRune remainder back to you: '
       +(formatRuneDisplayAmount(rv.remainderRaw??'0',rv.divisibility??0)??'0')
       +(rv.otherRunes?' (plus other runes on the UTXO return to you)':'')
-      +'\nPostage 330 sat to destination'
-      +(rv.runeChangeSat?' + 330 sat rune-change postage':'')
-      +'\nNetwork fee '+r.result.feeSat+' sat ('+r.result.vsize
-      +' vB × '+r.result.feeRateSatPerVb+' sat/vB)'
+      +'\nPostage 330 Katoshi to destination'
+      +(rv.runeChangeSat?' + 330 Katoshi rune-change postage':'')
+      +'\nNetwork fee '+r.result.feeSat+' Katoshi ('+r.result.vsize
+      +' vB × '+r.result.feeRateSatPerVb+' Katoshi/vB)'
       +'\nKAT change back to you: '+(r.result.changeSat/1e8).toFixed(8)+' KAT'
       +'\nKAT TESTNET ONLY — coins and runes have no value.';
   }else{
     rev.textContent='Send '+(r.result.amountSat/1e8).toFixed(8)+' KAT to '+r.result.destination
-      +'\nNetwork fee '+r.result.feeSat+' sat ('+r.result.vsize+' vB × '+r.result.feeRateSatPerVb+' sat/vB)'
+      +'\nNetwork fee '+r.result.feeSat+' Katoshi ('+r.result.vsize+' vB × '+r.result.feeRateSatPerVb+' Katoshi/vB)'
       +'\nChange back to you: '+(r.result.changeSat/1e8).toFixed(8)+' KAT'
       +'\nBalance '+(r.result.balanceKat??'UNKNOWN')+' KAT · spendable '+((r.result.spendableSat??0)/1e8).toFixed(8)+' KAT'
       +'\nKAT TESTNET ONLY — coins have no value.';
@@ -1270,7 +1307,7 @@ function renderSignStep(){
 function renderSignRecap(sign){
   const box=$('sign-recap');if(!box)return;
   const b=sign.breakdown||{};
-  const kat=(sat)=>(sat/1e8).toFixed(8)+' KAT ('+sat+' sat)';
+  const kat=(sat)=>(sat/1e8).toFixed(8)+' KAT ('+sat+' Katoshi)';
   const lines=[];
   if(b.market)lines.push('MARKET '+b.market.action.toUpperCase()+' '
     +b.market.asset.kind+' '+b.market.asset.id

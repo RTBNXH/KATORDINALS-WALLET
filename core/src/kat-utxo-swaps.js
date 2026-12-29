@@ -13,7 +13,7 @@ const isUtxo = (u) => u && typeof u === 'object' && HEX64.test(u.txid ?? '')
   && Number.isInteger(u.vout) && u.vout >= 0
   && Number.isSafeInteger(u.amountSat) && u.amountSat > 0;
 
-// Protected = inscribed/locked/rare-sat/rune/domain-bearing,
+// Protected = inscribed/locked/rare-sat/push-envelope/rune/domain-bearing,
 // spendable===false, immature coinbase, unclassified, or at/below
 // postage (unindexed-inscription guard). KAT-2026-015: rare-sat-only
 // and unclassified UTXOs are never cardinal.
@@ -31,6 +31,10 @@ export function classifyUtxo(u) {
       || nonEmpty(u.rareSat) || nonEmpty(u.rareSats) || nonEmpty(u.rare_sat)
       || nonEmpty(u.runes) || nonEmpty(u.runeBalances)
       || nonEmpty(u.domain) || nonEmpty(u.domains) || nonEmpty(u.katDomain)
+      || u.pushEnvelope === true || u.push_envelope === true
+      || u.hasPushEnvelope === true || u.rareSatOnly === true
+      || u.isRareSat === true
+      || nonEmpty(u.pushEnvelopes) || nonEmpty(u.envelopes)
       || (u.coinbase === true
         && !(Number.isInteger(u.confirmations) && u.confirmations >= 100))
       || u.amountSat <= POSTAGE_SAT) return 'protected';

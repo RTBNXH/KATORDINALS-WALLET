@@ -22,8 +22,8 @@ export const PRODUCTION_PBKDF2_ITERATIONS = 600_000;
 if (PRODUCTION_PBKDF2_ITERATIONS !== DEFAULT_PBKDF2_ITERATIONS) {
   throw new Error('KEYSTORE_KDF_PIN_MISMATCH');
 }
-export const DEFAULT_SESSION_TIMEOUT_MS = 15 * 60_000; // matches autoLockMinutes pref default
-const MAX_SESSION_TIMEOUT_MS = 60 * 60_000; // largest selectable auto-lock
+export const DEFAULT_SESSION_TIMEOUT_MS = 5 * 60_000;
+const MAX_SESSION_TIMEOUT_MS = 30 * 60_000;
 
 // Immutable fallback states, same shape discipline as the handshake layer:
 // frozen singletons, no error/stack/trace fields, ever.
@@ -148,13 +148,9 @@ export class KeystoreUnlock {
   }
 
   // Sole use path for master material. fn receives a COPY (trusted
-  // extension-context signing code only); the copy is zeroized whether
-  // fn returns, throws, or retains the reference. A signer/prepare
-  // error does NOT lock the session: a bad packet or a failed sign is
-  // a refused operation, not a reason to demand the password again
-  // (site-triggerable prepare errors must never DoS the unlock).
-  // Only lock/timeout/OS-lock ends the session; if one lands while fn
-  // runs, its result is discarded. Locked use is rejected.
+  // extension-context signing code only); the copy is zeroized in finally
+  // whether fn returns, throws, or retains the reference. If lock/timeout
+  // lands while fn runs, its result is discarded. Locked use is rejected.
   async withUnlockedMaterial(fn) {
     if (typeof fn !== 'function') return KEYSTORE_UNAUTHORIZED_STATE;
     if (!this.isUnlocked || !this.#material) return KEYSTORE_LOCKED_STATE;
@@ -165,10 +161,8 @@ export class KeystoreUnlock {
       result = await fn(copy);
     } catch {
       zeroize(copy);
-      if (generation !== this.#generation || !this.isUnlocked) {
-        return KEYSTORE_LOCKED_STATE;
-      }
-      return KEYSTORE_UNAUTHORIZED_STATE; // session stays unlocked
+      this.lock(); // signer exception: fail closed, session ends
+      return KEYSTORE_UNAUTHORIZED_STATE;
     }
     zeroize(copy);
     if (generation !== this.#generation || !this.isUnlocked) {
