@@ -14,13 +14,21 @@ mkdirSync(outDir, { recursive: true });
 cpSync(join(root, 'extension'), outDir, { recursive: true });
 // background.js imports ../core/src/* — preserve that relative layout.
 mkdirSync(join(outDir, 'core', 'src'), { recursive: true });
-for (const f of ['bytes.js', 'vault-storage.js', 'keystore-unlock.js']) {
+for (const f of ['bytes.js', 'vault-storage.js', 'keystore-unlock.js', 'kat-utxo-swaps.js']) {
   cpSync(join(root, 'core', 'src', f), join(outDir, 'core', 'src', f));
 }
 // background imports core as ../core from extension root; in the package
 // the manifest root IS the extension root, so rewrite to ./core.
 const bg = join(outDir, 'background.js');
 writeFileSync(bg, readFileSync(bg, 'utf8').replaceAll("'../core/src/", "'./core/src/"));
+// extension/src/*.js import ../../core/src/* (repo layout); in the
+// package src/ sits beside core/, so rewrite to ../core/src/.
+for (const f of readdirSync(join(outDir, 'src'))) {
+  if (!f.endsWith('.js')) continue;
+  const fp = join(outDir, 'src', f);
+  writeFileSync(fp, readFileSync(fp, 'utf8')
+    .replaceAll("'../../core/src/", "'../core/src/"));
+}
 writeFileSync(join(outDir, 'README-SIDELOAD.txt'),
 `KATORDINALS WALLET — pre-audit test extension
 TESTNET/REGTEST ONLY. NO REAL FUNDS. Never fund it.

@@ -16,7 +16,7 @@
 // tools/package-extension.mjs rewrites it to ../core in the zip.
 import { forgeKeyPathVsize, exactFeeSat, isTestnetTaprootAddress }
   from './psbt-packet.js';
-import { classifyUtxo, utxoChainDepth, DESCENDANT_TARGET_MAX }
+import { classifyUtxo, hasClassificationEvidence, utxoChainDepth, DESCENDANT_TARGET_MAX }
   from '../../core/src/kat-utxo-swaps.js';
 
 export const TRANSFER_DUST_SAT = 330;
@@ -46,7 +46,8 @@ export function spendableUtxoSelection(utxos, { excludeOutpoints } = {}) {
     const cls = u && typeof u === 'object'
       ? classifyUtxo({ ...u, amountSat: u.valueSat }) : 'invalid';
     if (cls === 'invalid') { excludedInvalidCount++; continue; }
-    if (cls === 'protected' || excluded.has(outpointOf(u))) {
+    if (cls === 'protected' || !hasClassificationEvidence(u)
+        || excluded.has(outpointOf(u))) {
       protectedUtxos.push(u); continue;
     }
     (utxoChainDepth(u) + 1 > DESCENDANT_TARGET_MAX

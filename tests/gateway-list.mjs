@@ -3,8 +3,11 @@
 // balance/send gateway selection is covered by existing tests.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { KAT_GATEWAYS, KAT_GENESIS_HASH, fetchGatewayList }
+import { KAT_GATEWAYS, KAT_GENESIS_HASH, fetchGatewayList,
+  authorizeValueAction, broadcastSignedTx }
   from '../extension/src/gateway.js';
+import { classifyUtxo } from '../core/src/kat-utxo-swaps.js';
+import { spendableUtxoSelection } from '../extension/src/transfer.js';
 
 assert.equal(KAT_GATEWAYS.length, 3);
 assert.equal(KAT_GATEWAYS[0].base, 'https://gateway.8ie8ieengine.xyz');
@@ -14,13 +17,14 @@ assert.equal(KAT_GATEWAYS[1].witnessPubkey,
 assert.equal(KAT_GATEWAYS[2].witnessPubkey,
   '2892389f35abb4155dd6484aef5769717d84e735661a14166df53c9520164992');
 
-const status = (over = {}) => ({ ok: true, chain: 'test', height: 4676,
+const status = (over = {}) => ({ ok: true, chain: 'test', genesisHash: KAT_GENESIS_HASH, height: 4676,
   indexerHeight: 4676, peers: 3, bestHash: 'aa'.repeat(32),
   inscriptions: 944, environment: 'kat-testnet-gateway', ...over });
 const witness = (gw, over = {}) => ({ chain: 'test', genesisHash: KAT_GENESIS_HASH,
   gateway: gw.id, pubkey: gw.witnessPubkey, sig: 'AAAA',
-  height: 4676, bestHash: 'aa'.repeat(32),
-  expiresAt: Math.floor(Date.now() / 1000) + 3600, ...over });
+  height: 4676, bestHash: 'aa'.repeat(32), sigAlg: 'ed25519-canonical-json',
+  observedAt: Math.floor(Date.now() / 1000),
+  expiresAt: Math.floor(Date.now() / 1000) + 120, ...over });
 function mockFetch(statusByHost, witnessByHost = {}) {
   return async (url) => {
     const u = new URL(url);
@@ -46,6 +50,7 @@ assert.equal(r.degradedParity, true);
 // No witness answer: UNVERIFIED (labeled, never faked), row still ok.
 assert.equal(r.gateways[1].witness, 'UNVERIFIED');
 assert.equal(r.gateways[1].ok, true);
+assert.equal(r.valueAuthorized, false); // UNVERIFIED blocks value (011)
 
 // Height gap > 5 = disagreement warning.
 r = await fetchGatewayList({ fetchImpl: mockFetch(
@@ -80,4 +85,100 @@ assert.ok(btcBlock.includes('sat/vB') && !btcBlock.slice(0, 400).includes('Katos
 const popup = readFileSync(new URL('../extension/popup.js', import.meta.url), 'utf8');
 assert.ok(popup.includes('Katoshi/vB') && popup.includes('DEGRADED PARITY'));
 assert.ok(popup.includes('s.warning'));
+
+// --- Value gate (KAT-2026-011/022) + broadcast + 015 ---
+// Malformed status variants block + row not ok.
+for (const over of [{ height: null }, { height: '4676' },
+    { genesisHash: '00'.repeat(32) }, { genesisHash: null },
+    { bestHash: null }, { chain: 'main' }]) {
+  const m = await fetchGatewayList({ fetchImpl: mockFetch(
+    { [hosts[0]]: status(over), [hosts[1]]: status(), [hosts[2]]: status() }) });
+  assert.equal(m.gateways[0].ok, false, JSON.stringify(over));
+  assert.equal(m.valueAuthorized, false, JSON.stringify(over));
+}
+// Witness malformed/stale/unbound blocks.
+for (const wover of [{ expiresAt: 'soon' }, { observedAt: null },
+    { height: 4675 }, { bestHash: 'bb'.repeat(32) }, { sig: 'AAAA' }]) {
+  const m = await fetchGatewayList({ fetchImpl: mockFetch(
+    { [hosts[0]]: status(), [hosts[1]]: status(), [hosts[2]]: status() },
+    { [hosts[1]]: witness(KAT_GATEWAYS[1], wover),
+      [hosts[2]]: witness(KAT_GATEWAYS[2]) }) });
+  assert.equal(m.valueAuthorized, false, JSON.stringify(wover));
+}
+
+// Real Ed25519 test keypairs as pinned keys: VERIFIED+bound allows
+// broadcast POST; tamper/disagreement/fetch-fail = no POST at all.
+function canon(v) { if (v === null || typeof v !== 'object') return JSON.stringify(v);
+  if (Array.isArray(v)) return '[' + v.map(canon).join(',') + ']';
+  return '{' + Object.keys(v).sort().map((k) => JSON.stringify(k) + ':' + canon(v[k])).join(',') + '}'; }
+async function signedSetup({ tamper = false, height3 = 4676, down3 = false } = {}) {
+  const gws = [{ ...KAT_GATEWAYS[0] }], bodies = {};
+  bodies[gws[0].base + '/status'] = status();
+  for (const id of ['gateway2', 'gateway3']) {
+    const kp = await crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify']);
+    const raw = Buffer.from(await crypto.subtle.exportKey('raw', kp.publicKey)).toString('hex');
+    const gw = { id, label: id, base: 'https://' + id + '.example',
+      primary: false, witnessPubkey: raw, source: 'test' };
+    gws.push(gw);
+    const h = id === 'gateway3' ? height3 : 4676;
+    const w = { chain: 'test', genesisHash: KAT_GENESIS_HASH, gateway: id,
+      pubkey: raw, height: h, bestHash: 'aa'.repeat(32),
+      sigAlg: 'ed25519-canonical-json',
+      observedAt: Math.floor(Date.now() / 1000),
+      expiresAt: Math.floor(Date.now() / 1000) + 120 };
+    const signed = { ...w }; delete signed.pubkey; delete signed.sigAlg;
+    const sig = Buffer.from(await crypto.subtle.sign({ name: 'Ed25519' },
+      kp.privateKey, new TextEncoder().encode(canon(signed))));
+    if (tamper && id === 'gateway2') sig[0] ^= 1;
+    w.sig = sig.toString('base64');
+    bodies[gw.base + '/status'] = status({ height: h, indexerHeight: h });
+    bodies[gw.base + '/witness'] = w;
+    if (down3 && id === 'gateway3') delete bodies[gw.base + '/status'];
+  }
+  let posts = 0;
+  const fetchImpl = async (url, opts) => {
+    if (opts?.method === 'POST') { posts++;
+      return { ok: true, status: 200,
+        json: async () => ({ ok: true, txid: 'cd'.repeat(32) }) }; }
+    const body = bodies[url];
+    if (!body) throw new Error('unreachable ' + url);
+    return { ok: true, status: 200, json: async () => body };
+  };
+  return { gws, fetchImpl, posts: () => posts };
+}
+let env = await signedSetup();
+let list = await fetchGatewayList({ fetchImpl: env.fetchImpl, gateways: env.gws });
+assert.equal(list.gateways[1].witness, 'VERIFIED');
+assert.equal(list.valueAuthorized, true, list.valueBlockReason);
+assert.equal(authorizeValueAction(list.gateways, Date.now() + 60000).allowed, false);
+let bc = await broadcastSignedTx({ txHex: '00ff', gateway: 'https://gateway.8ie8ieengine.xyz',
+  fetchImpl: env.fetchImpl, gateways: env.gws });
+assert.equal(bc.ok, true); assert.equal(env.posts(), 1);
+for (const opts of [{ tamper: true }, { height3: 4677 }, { down3: true }]) {
+  env = await signedSetup(opts);
+  bc = await broadcastSignedTx({ txHex: '00ff', gateway: 'https://gateway.8ie8ieengine.xyz',
+    fetchImpl: env.fetchImpl, gateways: env.gws });
+  assert.equal(bc.ok, false, JSON.stringify(opts));
+  assert.match(bc.error, /GATEWAY_VALUE_GATE_BLOCKED/);
+  assert.equal(env.posts(), 0, 'no POST when blocked ' + JSON.stringify(opts));
+}
+
+// 015: rare-sat-only / unclassified / flag-stripped never cardinal.
+const U = (over = {}) => ({ txid: 'ab'.repeat(32), vout: 0,
+  amountSat: 500000, valueSat: 500000, confirmations: 10, ...over });
+assert.equal(classifyUtxo(U({ rareSats: ['uncommon'] })), 'protected');
+assert.equal(classifyUtxo(U({ rareSat: true })), 'protected');
+assert.equal(classifyUtxo(U({ hasClassified: false })), 'protected');
+assert.equal(classifyUtxo(U({ spendable: false })), 'protected');
+assert.equal(classifyUtxo(U({ coinbase: true, confirmations: 3 })), 'protected');
+assert.equal(classifyUtxo(U({ protected: false, spendable: true })), 'cardinal');
+let sel = spendableUtxoSelection([
+  U({ vout: 0 }), // flag-stripped: no classification evidence
+  U({ vout: 1, rareSats: ['rare'], protected: false, spendable: true }),
+  U({ vout: 2, protected: false, spendable: true }),
+  U({ vout: 3, hasClassified: true }),
+]);
+assert.deepEqual(sel.eligible.map((u) => u.vout), [2, 3]);
+assert.equal(sel.excludedProtected.count, 2);
+
 console.log('gateway-list: PASS');

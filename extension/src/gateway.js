@@ -51,11 +51,15 @@ export function parseStatus(json) {
   if (!json || json.ok !== true) return null;
   return {
     chain: typeof json.chain === 'string' ? json.chain : null,
-    height: nonNegInt(json.height) ?? nonNegInt(json.indexerHeight),
+    height: nonNegInt(json.height), // no indexerHeight fallback: malformed tip must not pass (022)
     mempoolTx: nonNegInt(json.mempoolTx),
     peers: nonNegInt(json.peers),
-    bestHash: typeof json.bestHash === 'string' ? json.bestHash
-      : typeof json.bestblockhash === 'string' ? json.bestblockhash : null,
+    bestHash: /^[0-9a-f]{64}$/i.test(json.bestHash ?? '')
+      ? json.bestHash.toLowerCase()
+      : /^[0-9a-f]{64}$/i.test(json.bestblockhash ?? '')
+        ? json.bestblockhash.toLowerCase() : null,
+    genesisHash: /^[0-9a-f]{64}$/i.test(json.genesisHash ?? '')
+      ? json.genesisHash.toLowerCase() : null,
     indexerHeight: nonNegInt(json.indexerHeight),
     indexerLag: nonNegInt(json.indexerLag)
       ?? (nonNegInt(json.height) !== null && nonNegInt(json.indexerHeight) !== null
@@ -72,7 +76,7 @@ export function parseBalance(json, address) {
       || !Number.isFinite(json.balanceKat) || json.balanceKat < 0) return null;
   return {
     balanceKat: json.balanceKat,
-    height: nonNegInt(json.height) ?? nonNegInt(json.indexerHeight),
+    height: nonNegInt(json.height), // no indexerHeight fallback: malformed tip must not pass (022)
     utxoCount: nonNegInt(json.utxoCount),
   };
 }
@@ -473,10 +477,19 @@ export async function fetchGatewayPortfolio({
 export async function broadcastSignedTx({
   txHex, gateway = null, fetchImpl = fetch, portalUrl = PORTAL_URL,
   timeoutMs = 20000, localGateway = LOCAL_GATEWAY,
+  gateways, subtle, nowSec, nowMs,
 } = {}) {
   if (typeof txHex !== 'string' || !/^[0-9a-f]+$/i.test(txHex)
       || txHex.length % 2 !== 0) {
     return { ok: false, error: 'BAD_TX_HEX', txid: null };
+  }
+  // Fresh witness-bound value gate immediately before any broadcast
+  // POST, on every caller path (KAT-2026-011/022). No POST on block.
+  const { gate } = await requireValueGate(
+    { fetchImpl, gateways, subtle, nowSec, nowMs });
+  if (!gate.allowed) {
+    return { ok: false, txid: null,
+      error: 'GATEWAY_VALUE_GATE_BLOCKED: ' + gate.reason };
   }
   const candidates = gateway
     ? [{ gateway, local: gateway === localGateway }]
@@ -513,9 +526,10 @@ export async function broadcastSignedTx({
 // gateway1 = AWS primary (unsigned — no witness endpoint yet),
 // gateway2/3 = RAK read-only gateways with pinned Ed25519 witness
 // pubkeys. This list NEVER changes which gateway balance/send reads
-// use (fetchGatewayState above is untouched) and never blocks or
-// allows a broadcast; it only labels height/peers/lag/source and
-// warns when gateways disagree. RAK indexer parity is incomplete
+// use (fetchGatewayState above is untouched); authorizeValueAction
+// blocks buy/broadcast/send unless witnesses verify + bind. It labels
+// warns when gateways disagree, and gates value actions (above).
+// RAK indexer parity is incomplete
 // (441 vs 944 inscriptions at install), so a secondary reporting
 // fewer inscriptions than the primary is labeled DEGRADED PARITY,
 // never presented as complete. Testnet only — mainnet not live.
@@ -553,24 +567,89 @@ function b64Bytes(b64) {
 // and expiry all match AND the Ed25519 signature checks out.
 // UNVERIFIED = this runtime lacks WebCrypto Ed25519 (labeled, never
 // faked). INVALID = a check that could run, failed.
-export async function verifyGatewayWitness(gateway, w, nowSec) {
+export async function verifyGatewayWitness(gateway, w, nowSec, subtleIn) {
   const now = nowSec ?? Math.floor(Date.now() / 1000);
   if (!w || typeof w !== 'object') return 'INVALID';
   if (w.chain !== 'test' || w.genesisHash !== KAT_GENESIS_HASH
       || w.gateway !== gateway.id || !gateway.witnessPubkey
-      || w.pubkey !== gateway.witnessPubkey || !w.sig) return 'INVALID';
-  if (typeof w.expiresAt === 'number' && w.expiresAt < now) return 'INVALID';
-  const subtle = globalThis.crypto?.subtle;
+      || w.pubkey !== gateway.witnessPubkey
+      || typeof w.sig !== 'string' || !w.sig) return 'INVALID';
+  if (!Number.isSafeInteger(w.height) || w.height < 0
+      || !/^[0-9a-f]{64}$/i.test(w.bestHash ?? '')) return 'INVALID';
+  if (w.sigAlg !== undefined && w.sigAlg !== 'ed25519-canonical-json')
+    return 'INVALID';
+  if (typeof w.expiresAt !== 'number' || !Number.isFinite(w.expiresAt)
+      || typeof w.observedAt !== 'number' || !Number.isFinite(w.observedAt))
+    return 'INVALID';
+  if (w.expiresAt <= now || now - w.observedAt > 180
+      || w.observedAt > now + 60 || w.expiresAt - w.observedAt > 240)
+    return 'INVALID';
+  let sig;
+  try { sig = b64Bytes(w.sig); } catch { return 'INVALID'; }
+  if (sig.length !== 64) return 'INVALID';
+  const subtle = subtleIn ?? globalThis.crypto?.subtle;
   if (!subtle?.importKey) return 'UNVERIFIED';
   const signed = { ...w };
   delete signed.sig; delete signed.pubkey; delete signed.sigAlg;
+  let key;
   try {
-    const key = await subtle.importKey('raw', hexBytes(gateway.witnessPubkey),
+    key = await subtle.importKey('raw', hexBytes(gateway.witnessPubkey),
       { name: 'Ed25519' }, false, ['verify']);
-    const ok = await subtle.verify({ name: 'Ed25519' }, key, b64Bytes(w.sig),
+  } catch { return 'UNVERIFIED'; }
+  try {
+    const ok = await subtle.verify({ name: 'Ed25519' }, key, sig,
       new TextEncoder().encode(canonicalJson(signed)));
     return ok ? 'VERIFIED' : 'INVALID';
-  } catch { return 'UNVERIFIED'; }
+  } catch { return 'INVALID'; }
+}
+
+// Value gate (KAT-2026-011/022): buy/broadcast/send may proceed ONLY
+// on a fresh probe where primary + BOTH secondaries answer with strict
+// chain/genesis/height/hash, both witnesses VERIFIED and bound exactly
+// to their status AND to the primary height/hash. UNVERIFIED,
+// fetch-fail, stale, malformed, disagreement, or any height gap (no
+// ancestry proof available, so exact equality) blocks. Display
+// agreement alone never authorizes value.
+export function authorizeValueAction(rows, nowMs = Date.now()) {
+  const block = (reason) => ({ allowed: false, reason });
+  if (!Array.isArray(rows) || rows.length !== KAT_GATEWAYS.length)
+    return block('gateway probe incomplete');
+  const primary = rows.find((r) => r.primary);
+  const secondaries = rows.filter((r) => !r.primary);
+  if (!primary || secondaries.length !== 2)
+    return block('gateway probe incomplete');
+  for (const r of rows) {
+    if (!r.ok) return block(r.id + ' unreachable/malformed: '
+      + (r.error || 'error'));
+    if (r.chain !== 'test' || r.genesisHash !== KAT_GENESIS_HASH
+        || !Number.isSafeInteger(r.height) || r.height < 0
+        || !/^[0-9a-f]{64}$/.test(r.bestHash ?? ''))
+      return block(r.id + ' status malformed');
+    if (typeof r.probedAt !== 'number' || nowMs - r.probedAt > 15000
+        || r.probedAt > nowMs + 5000)
+      return block(r.id + ' probe stale — re-probe required');
+    if (r.height !== primary.height || r.bestHash !== primary.bestHash)
+      return block('gateways disagree (height/hash != primary)');
+  }
+  for (const r of secondaries) {
+    if (r.witness !== 'VERIFIED')
+      return block(r.id + ' witness ' + (r.witness || 'UNVERIFIED')
+        + ' — value actions blocked');
+    if (r.witnessHeight !== primary.height
+        || r.witnessHash !== primary.bestHash)
+      return block(r.id + ' witness not bound to primary');
+    if (typeof r.witnessExpiresAt !== 'number'
+        || r.witnessExpiresAt * 1000 <= nowMs)
+      return block(r.id + ' witness expired');
+  }
+  return { allowed: true,
+    reason: 'primary + both witnesses VERIFIED and bound at height '
+      + primary.height };
+}
+
+export async function requireValueGate(opts = {}) {
+  const list = await fetchGatewayList(opts);
+  return { ...list, gate: authorizeValueAction(list.gateways, opts.nowMs) };
 }
 
 // Probes /status on all three gateways (+ /witness on the pinned
@@ -579,26 +658,43 @@ export async function verifyGatewayWitness(gateway, w, nowSec) {
 // gap > 5 between answering gateways (portal rule).
 export async function fetchGatewayList({
   fetchImpl = fetch, timeoutMs = 4000, gateways = KAT_GATEWAYS,
+  nowSec, nowMs, subtle,
 } = {}) {
   const probe = async (gw) => {
     const row = { id: gw.id, label: gw.label, base: gw.base,
       source: gw.source, primary: !!gw.primary, ok: false,
       height: null, peers: null, lag: null, inscriptions: null,
-      bestHash: null,
+      bestHash: null, genesisHash: null, chain: null, probedAt: null,
+      witnessHeight: null, witnessHash: null,
+      witnessExpiresAt: null, witnessObservedAt: null,
       witness: gw.witnessPubkey ? 'UNVERIFIED' : 'UNSIGNED', error: null };
     try {
       const s = parseStatus(await getJson(fetchImpl, gw.base + '/status', timeoutMs));
+      row.probedAt = nowMs ?? Date.now();
       if (!s) { row.error = 'bad-status'; return row; }
-      if (s.chain !== 'test') { row.error = 'chain-not-test'; return row; }
+      row.chain = s.chain; row.genesisHash = s.genesisHash;
       row.height = s.height; row.peers = s.peers; row.lag = s.indexerLag;
       row.inscriptions = s.inscriptions; row.bestHash = s.bestHash;
+      if (s.chain !== 'test' || s.genesisHash !== KAT_GENESIS_HASH
+          || s.height === null || !s.bestHash) {
+        row.error = 'status-malformed'; return row;
+      }
       row.ok = true;
       if (gw.witnessPubkey) {
         try {
           const w = await getJson(fetchImpl, gw.base + '/witness', timeoutMs);
-          row.witness = await verifyGatewayWitness(gw, w);
+          row.witness = await verifyGatewayWitness(gw, w, nowSec, subtle);
+          row.witnessHeight = Number.isSafeInteger(w?.height) ? w.height : null;
+          row.witnessHash = /^[0-9a-f]{64}$/i.test(w?.bestHash ?? '')
+            ? w.bestHash.toLowerCase() : null;
+          row.witnessExpiresAt = w?.expiresAt ?? null;
+          row.witnessObservedAt = w?.observedAt ?? null;
           if (row.witness === 'INVALID') {
             row.ok = false; row.error = 'witness-invalid';
+          } else if (row.witnessHeight !== row.height
+              || row.witnessHash !== row.bestHash) {
+            row.witness = 'INVALID'; row.ok = false;
+            row.error = 'witness-not-bound-to-status';
           }
         } catch { row.witness = 'UNVERIFIED'; }
       }
@@ -624,5 +720,8 @@ export async function fetchGatewayList({
   const degraded = !!(primary?.ok && primary.inscriptions !== null
     && rows.some((r) => !r.primary && r.ok && r.inscriptions !== null
       && r.inscriptions < primary.inscriptions));
-  return { gateways: rows, disagreement, warning, degradedParity: degraded };
+  const gate = authorizeValueAction(rows, nowMs);
+  return { gateways: rows, disagreement, warning, degradedParity: degraded,
+    valueAuthorized: gate.allowed,
+    valueBlockReason: gate.allowed ? null : gate.reason };
 }
