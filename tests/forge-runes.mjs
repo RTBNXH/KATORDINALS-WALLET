@@ -156,10 +156,10 @@ await test('etch packet: prepare breakdown, approve, sighash verifies, runestone
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(signCalls, 0);
   const ui = vault.pendingForUi()[0];
-  for (const s of ['Etch rune: KILLAH•AUDIO•TOOLS', 'premine 1000000',
-    'cap 21000', 'amount 1000', '0.001 KAT (100000 sat)', FORGE_ETCH_SERVICE_RECIPIENT,
+  for (const s of ['Forge a KatRune (etch): KILLAH•AUDIO•TOOLS', 'premine 1000000',
+    'cap 21000', 'amount 1000', '0.001 KAT (100000 Katoshi)', FORGE_ETCH_SERVICE_RECIPIENT,
     'Runestone (wallet-derived): ' + packet.outputs[0].dataHex,
-    vsize + ' vB', 'network fee ' + feeSat + ' sat']) {
+    vsize + ' vB', 'network fee ' + feeSat + ' Katoshi']) {
     assert.ok(ui.summary.includes(s), s);
   }
   assert.equal(ui.breakdown.forgePrepare.serviceFeeSat, FORGE_ETCH_SERVICE_SAT);
@@ -190,7 +190,7 @@ await test('mint packet: no service fee, approve, sighash verifies', async () =>
   const r = await send(vault, 'req_runes_mint1', packet);
   assert.equal(r.ok, true, JSON.stringify(r));
   const ui = vault.pendingForUi()[0];
-  for (const s of ['Mint rune id: 123:4', 'no service fee',
+  for (const s of ['Mint KatRune id: 123:4', 'no service fee',
     'Runestone (wallet-derived)']) assert.ok(ui.summary.includes(s), s);
   const c = await vault.confirmFromExtensionUi('req_runes_mint1', { userApproved: true });
   assert.equal(c.ok, true, JSON.stringify(c));

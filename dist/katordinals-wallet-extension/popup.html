@@ -72,7 +72,7 @@
     <div id="create-step-5" class="card" hidden>
       <h2>Safety checklist</h2>
       <label class="check"><input class="safety" type="checkbox"> I saved the phrase offline and understand it cannot be recovered by support.</label>
-      <label class="check"><input class="safety" type="checkbox"> Inscription/Rune UTXOs are protected assets; ordinary sends must never spend them as plain KAT.</label>
+      <label class="check"><input class="safety" type="checkbox"> Katordinal/KatRune/KATLAS/character/domain UTXOs are protected assets; ordinary sends must never spend them as plain KAT.</label>
       <label class="check"><input class="safety" type="checkbox"> This is pre-audit testnet/regtest software and I will not fund it with real money.</label>
       <label class="check" id="create-replace-row" hidden><input id="create-replace" type="checkbox"> Replace the existing wallet on this device. I saved its recovery material.</label>
       <p id="create-error" class="form-error" role="alert" hidden></p>
@@ -148,13 +148,18 @@
     <div id="send-panel" class="card" hidden>
       <h3 id="send-title">Send KAT testnet</h3>
       <p class="steps" id="send-step-label">Step 1 of 3 — Enter</p>
-      <p class="hint" id="send-hint">tkat1p destinations only — mainnet kat1 is rejected. Inscription/rune UTXOs are protected and never spent as plain KAT. You review and approve the exact fee, then sign on a separate screen.</p>
+      <p class="hint" id="send-hint">tkat1p destinations only — mainnet kat1 is rejected. Katordinal/KatRune/KATLAS/character/domain UTXOs are protected and never spent as plain KAT. You review and approve the exact fee, then sign on a separate screen.</p>
       <div id="send-form">
       <label>Asset<select id="send-asset">
         <option value="kat" selected>KAT (testnet)</option>
-        <option value="rune">Runes</option>
+        <option value="katrunes">KATRUNES</option>
+        <option value="katordinals">Katordinals — protected</option>
+        <option value="katlas">KATLAS plots — protected</option>
+        <option value="characters">Characters — protected</option>
+        <option value="domains">Domains (.kat/.kom/.rom/.8ie) — protected</option>
       </select></label>
-      <label id="send-rune-row" hidden>Rune<select id="send-rune"></select></label>
+      <label id="send-rune-row" hidden>KatRune<select id="send-rune"></select></label>
+      <label id="send-item-row" hidden>Item<select id="send-item"></select></label>
       <label>Destination address<input id="send-destination" class="mono" autocomplete="off" spellcheck="false" placeholder="tkat1p…"></label>
       <label><span id="send-amount-label">Amount (KAT)</span><input id="send-amount" inputmode="decimal" autocomplete="off" placeholder="1.5"></label>
       <label>Fee rate (Katoshi/vB)<select id="send-fee-rate">
@@ -183,7 +188,7 @@
     <div class="segmented asset-tabs">
       <button class="asset-tab on" data-tab="assets">Assets</button>
       <button class="asset-tab" data-tab="inscriptions">Inscriptions</button>
-      <button class="asset-tab" data-tab="runes">Runes</button>
+      <button class="asset-tab" data-tab="runes">KATRUNES</button>
       <button class="asset-tab" data-tab="activity">Activity</button>
     </div>
     <div id="asset-panel" class="card empty">Testnet balance UNKNOWN — connecting to the read-only gateway. No amount is invented.</div>
@@ -258,20 +263,20 @@
       <label>KAT chain (derivation)<select id="settings-network"><option value="katTest">KAT Testnet (tkat1…)</option><option value="katRegtest">KAT Regtest (bcrt1…)</option></select></label>
       <p class="hint">Wallet network (KAT Testnet / Bitcoin Testnet / locked mainnets) is switched from the network pill at the top of the Wallet tab — the same Select Network list on every surface.</p>
       <p class="hint" id="settings-coin-note"></p>
-      <h3>KAT account</h3>
+      <details class="settings-sec" open><summary>KAT account</summary>
       <p class="hint">Both accounts come from your one recovery phrase. LEGACY coin 3001 is the address wallets used before the 2026-12-26 update; PRIMARY coin 1 is the new standard. Switching changes the active address, balance and signing path — nothing is moved on-chain.</p>
       <div id="settings-kat-account-switch"></div>
       <label>Account<select id="settings-account"><option value="0">Account 1</option><option value="1">Account 2</option><option value="2">Account 3</option></select></label>
       <button id="settings-apply" class="primary">Apply network/account</button>
-      <h3>Address type</h3>
+      </details><details class="settings-sec"><summary>Address type</summary>
       <div class="option selected"><b>Taproot (P2TR)</b><span id="settings-address" class="mono"></span></div>
       <div class="option disabled"><b>Native SegWit / Nested / Legacy</b><span>Unavailable for KAT until audited.</span></div>
-      <h3>Recovery</h3>
+      </details><details class="settings-sec"><summary>Recovery</summary>
       <label>Password to view phrase<input id="view-pass" type="password" autocomplete="current-password"></label>
       <button id="view-phrase" class="secondary">View secret recovery phrase</button>
       <div id="view-phrase-out" class="phrase" hidden></div>
       <button class="secondary" disabled>Export private key — unavailable until audit</button>
-      <h3>Security</h3>
+      </details><details class="settings-sec"><summary>Security</summary>
       <label>Auto-lock<select id="settings-autolock">
         <option value="0">Immediately when the wallet window closes</option>
         <option value="1">After 1 minute idle</option>
@@ -283,17 +288,17 @@
       <p id="autolock-never-warning" class="warn" hidden>WARNING: “Never” keeps the wallet unlocked until you lock it yourself or the computer locks. Anyone with access to this device could approve requests. Not recommended.</p>
       <p id="autolock-status" class="hint"></p>
       <p class="hint">Once unlocked, reopening the wallet does not ask for your password again until the auto-lock time above runs out or you lock it. For security the unlocked seed is kept only in memory, never cached in browser storage — if the browser restarts the wallet in the background, it will ask for your password again.</p>
-      <h3>Display</h3>
+      </details><details class="settings-sec"><summary>Display</summary>
       <label>Wallet opens as<select id="settings-display-mode">
         <option value="popup">Popup (toolbar button)</option>
         <option value="sidepanel">Side panel / sidebar (stays beside the page)</option>
       </select></label>
       <p id="display-mode-status" class="hint">Side panel keeps the wallet open beside the page you are on — review and sign without leaving YouTube or the site. Approvals open in the sidebar too.</p>
       <button id="open-side-panel" class="secondary">Open side panel now</button>
-      <h3>Connected sites</h3>
+      </details><details class="settings-sec"><summary>Connected sites</summary>
       <div id="connected-sites"></div>
       <button id="disconnect-all" class="danger">Disconnect All Sites</button>
-      <button id="lock" class="danger">Lock wallet</button>
+      </details><button id="lock" class="danger">Lock wallet</button>
     </div>
   </section>
 

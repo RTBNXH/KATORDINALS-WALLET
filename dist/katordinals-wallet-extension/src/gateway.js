@@ -54,6 +54,8 @@ export function parseStatus(json) {
     height: nonNegInt(json.height), // no indexerHeight fallback: malformed tip must not pass (022)
     mempoolTx: nonNegInt(json.mempoolTx),
     peers: nonNegInt(json.peers),
+    peerDiversity: (json.peerDiversity && typeof json.peerDiversity === 'object'
+      && !Array.isArray(json.peerDiversity)) ? json.peerDiversity : null,
     bestHash: /^[0-9a-f]{64}$/i.test(json.bestHash ?? '')
       ? json.bestHash.toLowerCase()
       : /^[0-9a-f]{64}$/i.test(json.bestblockhash ?? '')
@@ -283,8 +285,8 @@ export function parseEtchedRunes(json) {
 
 const ACTIVITY_LABELS = {
   coinbase: 'Mining reward', mining: 'Mining reward',
-  etch: 'Rune etch', etched: 'Rune etch', 'rune-etch': 'Rune etch',
-  mint: 'Rune mint', 'rune-mint': 'Rune mint',
+  etch: 'KatRune forge (etch)', etched: 'KatRune forge (etch)', 'rune-etch': 'KatRune forge (etch)',
+  mint: 'KatRune mint', 'rune-mint': 'KatRune mint',
   inscribe: 'Inscription', inscription: 'Inscription',
   'inscribe-commit': 'Inscription commit',
   'inscribe-reveal': 'Inscription reveal',
@@ -339,6 +341,12 @@ export function parsePortfolio(json, address) {
         size: nonNegInt(i.size), height: nonNegInt(i.height),
         confirmations: nonNegInt(i.confirmations),
         owner: strOrNull(i.owner), burned: i.burned === true,
+        // Explicit asset classification metadata only (KATLAS plot /
+        // character / domain); absent = unclassified Katordinal.
+        kind: strOrNull(i.kind) || strOrNull(i.category),
+        name: strOrNull(i.name), domain: strOrNull(i.domain),
+        characterName: strOrNull(i.characterName),
+        plotId: nonNegInt(i.plotId) ?? nonNegInt(i.katlasPlotId),
         // Location outpoint (for rune-send inscription-overlap refusal).
         // contentUrl/previewUrl from the gateway are NOT trusted or
         // carried: preview URLs are derived in preview.js from the
@@ -377,6 +385,26 @@ export function parsePortfolio(json, address) {
     runeOutpointsKnown: Array.isArray(json.runeOutpoints),
     etchedRunes,
     etchedRunesKnown,
+    // Optional dedicated asset arrays. Absent field stays null so the
+    // UI shows UNKNOWN — NOT INDEXED, never an invented zero.
+    domains: Array.isArray(json.domains) ? json.domains
+      .filter((d) => d && typeof d === 'object'
+        && (strOrNull(d.name) || strOrNull(d.domain)))
+      .map((d) => ({ name: strOrNull(d.name) || strOrNull(d.domain),
+        id: strOrNull(d.id),
+        txid: /^[0-9a-f]{64}$/.test(d.txid ?? '') ? d.txid : null,
+        vout: Number.isInteger(d.vout) && d.vout >= 0 ? d.vout : null })) : null,
+    katlasPlots: Array.isArray(json.katlasPlots) || Array.isArray(json.katlas)
+      ? (json.katlasPlots || json.katlas)
+        .filter((d) => d && typeof d === 'object')
+        .map((d) => ({ plotId: nonNegInt(d.plotId) ?? nonNegInt(d.katlasPlotId)
+            ?? nonNegInt(d.id), name: strOrNull(d.name),
+          id: strOrNull(d.inscriptionId) || strOrNull(d.id) })) : null,
+    characters: Array.isArray(json.characters) ? json.characters
+      .filter((d) => d && typeof d === 'object'
+        && (strOrNull(d.characterName) || strOrNull(d.name) || strOrNull(d.id)))
+      .map((d) => ({ characterName: strOrNull(d.characterName)
+          || strOrNull(d.name), id: strOrNull(d.id) })) : null,
     etchedRuneCount: nonNegInt(json.etchedRuneCount) ?? etchedRunes.length,
     activity: arr(json.activity)
       .filter((a) => a && typeof a === 'object' && strOrNull(a.txid))
@@ -603,6 +631,76 @@ export async function verifyGatewayWitness(gateway, w, nowSec, subtleIn) {
   } catch { return 'INVALID'; }
 }
 
+/* Phase 2 Sybil/eclipse (KAT-2026-002/028): peer COUNT alone passed
+   simulated eclipses. Gateways report peerDiversity from katd
+   getpeerinfo; the verdict is recomputed here from the numbers (a
+   supplied verdict string is never trusted). Missing/malformed =
+   UNKNOWN and blocks value actions exactly like eclipse-risk.
+   seedSources is honest: 1 public P2P seed today (AWS anchor;
+   gateway2/3 are HTTP witnesses, NOT P2P seeds). */
+export const BOOTSTRAP_SEEDS = [
+  { kind: 'p2p', host: 'testnet-seed.8ie8ieengine.xyz', port: 19333,
+    role: 'public seed (AWS anchor)', public: true },
+  { kind: 'p2p', host: '3.143.3.104', port: 19333,
+    role: 'same anchor, IP fallback — not a second seed', public: true },
+  { kind: 'http-witness', host: 'gateway.8ie8ieengine.xyz',
+    role: 'gateway1 HTTP primary (unsigned)', public: true },
+  { kind: 'http-witness', host: 'gateway2.8ie8ieengine.xyz',
+    role: 'gateway2 HTTP witness (RAK Node1) — NOT a P2P seed', public: true },
+  { kind: 'http-witness', host: 'gateway3.8ie8ieengine.xyz',
+    role: 'gateway3 HTTP witness (RAK Node2) — NOT a P2P seed', public: true },
+  { kind: 'p2p-lan', host: '192.168.1.160', port: 19333,
+    role: 'RAK Node1 P2P (LAN only)', public: false },
+  { kind: 'p2p-lan', host: '192.168.1.223', port: 19333,
+    role: 'RAK Node2 P2P (LAN only)', public: false }
+];
+/* DNS seed stub — NOT live. seed.8ie8ieengine.xyz does not exist;
+   keep dnsseed=0 until Ivan creates it over >=2 public P2P seeds in
+   distinct failure domains with a fresh crawler. */
+export const DNS_SEED_PLAN = { host: 'seed.8ie8ieengine.xyz', live: false };
+
+export function evaluatePeerDiversity(d) {
+  var unknown = function (r) { return { verdict: 'unknown', reasons: [r] }; };
+  if (!d || typeof d !== 'object' || Array.isArray(d))
+    return unknown('peer diversity missing (gateway pre-v2.2?)');
+  var fields = ['total', 'inbound', 'outbound', 'distinctGroups',
+    'largestGroup', 'seedSources'];
+  for (var i = 0; i < fields.length; i++) {
+    var v = d[fields[i]];
+    if (!Number.isSafeInteger(v) || v < 0)
+      return unknown('peer diversity field ' + fields[i] + ' missing/malformed');
+  }
+  if (d.inbound + d.outbound !== d.total || d.distinctGroups > d.total ||
+      d.largestGroup > d.total ||
+      (d.total > 0 && (d.distinctGroups === 0 || d.largestGroup === 0)))
+    return unknown('peer diversity fields inconsistent');
+  var asnKnown = d.asnKnown === true;
+  if (asnKnown && (!Number.isSafeInteger(d.distinctAsns) ||
+      d.distinctAsns < 0 || d.distinctAsns > d.total))
+    return unknown('peer diversity ASN fields inconsistent');
+  var reasons = [];
+  if (d.total < 2)
+    reasons.push('only ' + d.total + ' peer(s) — eclipse/partition risk');
+  if (d.distinctGroups < 2)
+    reasons.push('all peers in one netgroup (/16) — Sybil eclipse risk');
+  if (d.outbound < 1 && !(d.inbound >= 3 && d.distinctGroups >= 3))
+    reasons.push('no outbound peer and not a diverse seed (inbound ' +
+      d.inbound + ', netgroups ' + d.distinctGroups + ')');
+  if (d.total >= 4 && d.largestGroup * 4 > d.total * 3)
+    reasons.push('one netgroup holds ' + d.largestGroup + '/' + d.total +
+      ' peers (>75%)');
+  if (asnKnown && d.distinctAsns < 2)
+    reasons.push('all peers in one ASN — Sybil eclipse risk');
+  if (reasons.length) return { verdict: 'eclipse-risk', reasons: reasons };
+  var warnings = [];
+  if (!asnKnown)
+    warnings.push('ASN diversity unverified (no asmap) — netgroup check only');
+  if (d.seedSources < 2)
+    warnings.push('single public P2P seed source — bootstrap single ' +
+      'point of failure (KAT-2026-056)');
+  return { verdict: 'ok', reasons: warnings };
+}
+
 // Value gate (KAT-2026-011/022): buy/broadcast/send may proceed ONLY
 // on a fresh probe where primary + BOTH secondaries answer with strict
 // chain/genesis/height/hash, both witnesses VERIFIED and bound exactly
@@ -642,6 +740,14 @@ export function authorizeValueAction(rows, nowMs = Date.now()) {
         || r.witnessExpiresAt * 1000 <= nowMs)
       return block(r.id + ' witness expired');
   }
+  // Phase 2 eclipse gate (fail-closed): peer diversity ok on every
+  // gateway node; UNKNOWN (pre-v2.2) blocks like eclipse-risk.
+  for (const r of rows) {
+    const div = evaluatePeerDiversity(r.peerDiversity);
+    if (div.verdict !== 'ok')
+      return block(r.id + ' peer diversity ' + div.verdict.toUpperCase()
+        + ' — eclipse check failed: ' + div.reasons.join('; '));
+  }
   return { allowed: true,
     reason: 'primary + both witnesses VERIFIED and bound at height '
       + primary.height };
@@ -664,6 +770,7 @@ export async function fetchGatewayList({
     const row = { id: gw.id, label: gw.label, base: gw.base,
       source: gw.source, primary: !!gw.primary, ok: false,
       height: null, peers: null, lag: null, inscriptions: null,
+      peerDiversity: null,
       bestHash: null, genesisHash: null, chain: null, probedAt: null,
       witnessHeight: null, witnessHash: null,
       witnessExpiresAt: null, witnessObservedAt: null,
@@ -675,6 +782,7 @@ export async function fetchGatewayList({
       row.chain = s.chain; row.genesisHash = s.genesisHash;
       row.height = s.height; row.peers = s.peers; row.lag = s.indexerLag;
       row.inscriptions = s.inscriptions; row.bestHash = s.bestHash;
+      row.peerDiversity = s.peerDiversity;
       if (s.chain !== 'test' || s.genesisHash !== KAT_GENESIS_HASH
           || s.height === null || !s.bestHash) {
         row.error = 'status-malformed'; return row;

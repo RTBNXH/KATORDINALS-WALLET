@@ -77,7 +77,7 @@ async function valueGateBlock() {
 
 
 // KAT-2026-015: packet cardinal inputs cross-checked against the
-// indexer portfolio. Unflagged inputs that are rare-sat/rune/domain/
+// indexer portfolio. Unflagged inputs that are Rare KAT (API: rare-sat)/KatRune/domain/
 // inscription-bearing, unclassified (no classification evidence), or
 // unknown to the indexer block signing. Flagged inscribed/locked
 // inputs are the intentional asset/rune inputs and stay exempt.
@@ -109,7 +109,7 @@ async function packetProtectedBlock(inputs, account) {
     if (!hasClassificationEvidence(u))
       return 'input ' + op + ' unclassified by indexer';
     if (classifyUtxo({ ...u, amountSat: u.valueSat }) !== 'cardinal')
-      return 'input ' + op + ' is protected (rare-sat/asset/unclassified)';
+      return 'input ' + op + ' is protected (Rare KAT/asset/unclassified)';
   }
   return null;
 }

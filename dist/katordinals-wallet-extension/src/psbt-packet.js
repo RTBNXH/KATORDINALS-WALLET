@@ -987,7 +987,7 @@ export function validatePsbtPacket(p, now = Date.now()) {
   const summary = [
     ...(forge ? ['FORGE ' + forge.action.toUpperCase() + ' — KAT TESTNET ONLY (tkat1, no real funds)',
       forge.action === 'etch'
-        ? 'Etch rune: ' + forge.name
+        ? 'Forge a KatRune (etch): ' + forge.name
           + (forge.symbol ? ' symbol ' + forge.symbol : '')
           + ' divisibility ' + (forge.divisibility ?? 0)
           + ' premine ' + (forge.premine ?? '0')
@@ -998,14 +998,14 @@ export function validatePsbtPacket(p, now = Date.now()) {
             + ' offset ' + (forge.terms.offsetStart ?? 'open') + '..'
             + (forge.terms.offsetEnd ?? 'open') : ' no mint terms')
           + (forge.turbo ? ' turbo' : '')
-          + ' postage ' + forge.postageSat + ' Katoshi to your wallet (rune-bearing)'
+          + ' postage ' + forge.postageSat + ' Katoshi to your wallet (KatRune-bearing)'
           + ' service fee 0.001 KAT (' + forge.serviceFeeSat + ' Katoshi) to '
           + forge.serviceFeeRecipient
           + ' network fee rate ' + forge.feeRateSatPerVb + ' Katoshi/vB'
           + ' single-tx testnet etch (no name-commitment tx; indexer-enforced uniqueness)'
         : forge.action === 'mint'
-        ? 'Mint rune id: ' + forge.runeId
-          + ' postage ' + forge.postageSat + ' Katoshi to your wallet (rune-bearing)'
+        ? 'Mint KatRune id: ' + forge.runeId
+          + ' postage ' + forge.postageSat + ' Katoshi to your wallet (KatRune-bearing)'
           + ' no service fee; network fee rate ' + forge.feeRateSatPerVb + ' Katoshi/vB'
         : 'Inscribe ' + forge.phase.toUpperCase() + ': ' + forge.contentType
           + ' ' + forge.payloadBytes + ' bytes content sha256 ' + forge.contentHash
@@ -1020,15 +1020,15 @@ export function validatePsbtPacket(p, now = Date.now()) {
         'Send ' + transfer.amountSat + ' Katoshi (' + (transfer.amountSat / 1e8).toFixed(8)
           + ' KAT) to ' + transfer.destination,
         'Network fee rate ' + transfer.feeRateSatPerVb + ' Katoshi/vB']
-      : runeTransfer ? ['SEND RUNES — KAT TESTNET ONLY (tkat1, no real funds)',
-        'Send ' + runeTransfer.amount + ' raw units of rune '
+      : runeTransfer ? ['SEND KATRUNES — KAT TESTNET ONLY (tkat1, no real funds)',
+        'Send ' + runeTransfer.amount + ' raw units of KatRune '
           + (runeTransfer.name ? runeTransfer.name + ' ' : '')
           + '(' + runeTransfer.runeId + ') to ' + runeTransfer.destination,
         'Destination postage ' + runeTransfer.postageSat + ' Katoshi'
           + (runeTransfer.runeChangeSat
-            ? '; rune change (remainder/other runes) returns to you with '
+            ? '; KatRune change (remainder/other KatRunes) returns to you with '
               + runeTransfer.runeChangeSat + ' Katoshi postage'
-            : '; no rune remainder'),
+            : '; no KatRune remainder'),
         'Network fee rate ' + runeTransfer.feeRateSatPerVb + ' Katoshi/vB']
       : market ? marketLines
       : ['Chain: ' + p.chainId]),
@@ -1049,7 +1049,7 @@ export function validatePsbtPacket(p, now = Date.now()) {
             : o.role === 'asset' ? 'Asset output: '
             : o.role === 'seller-payment' ? 'Seller payment: '
             : o.role === 'market-fee' ? 'Market fee: '
-            : o.role === 'rune-change' ? 'Rune change: ' : 'Send ')
+            : o.role === 'rune-change' ? 'KatRune change: ' : 'Send ')
           + o.amountSat + ' Katoshi to ' + o.address),
     ...(forge && !change ? ['Change: none (all value to destination/fee)'] : []),
     (isMarket ? 'Network fee: ' : 'Fee: ') + p.feeSat + ' Katoshi',
