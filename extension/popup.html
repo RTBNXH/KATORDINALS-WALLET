@@ -131,6 +131,7 @@
     <div class="card hero-balance">
       <p class="label">Total balance</p><div class="balance" id="dash-balance">UNKNOWN</div><p class="label" id="dash-balance-label">Testnet balance UNKNOWN — connecting to the read-only gateway…</p>
       <p class="hint" id="dash-gateway-status">Height UNKNOWN · Mempool UNKNOWN</p>
+      <div class="hint" id="dash-gateway-list" aria-live="polite">Gateways: checking gateway1/2/3…</div>
       <button id="dash-address" class="address mono"></button>
       <div class="row"><button id="copy-address" class="secondary">Copy</button><button id="show-qr" class="secondary">QR</button></div>
       <div class="quick">
@@ -156,10 +157,10 @@
       <label id="send-rune-row" hidden>Rune<select id="send-rune"></select></label>
       <label>Destination address<input id="send-destination" class="mono" autocomplete="off" spellcheck="false" placeholder="tkat1p…"></label>
       <label><span id="send-amount-label">Amount (KAT)</span><input id="send-amount" inputmode="decimal" autocomplete="off" placeholder="1.5"></label>
-      <label>Fee rate (sat/vB)<select id="send-fee-rate">
-        <option value="1" selected>Economy · 1 sat/vB</option>
-        <option value="2">Normal · 2 sat/vB</option>
-        <option value="5">Fast · 5 sat/vB</option>
+      <label>Fee rate (Katoshi/vB)<select id="send-fee-rate">
+        <option value="1" selected>Economy · 1 Katoshi/vB</option>
+        <option value="2">Normal · 2 Katoshi/vB</option>
+        <option value="5">Fast · 5 Katoshi/vB</option>
       </select></label>
       </div>
       <div id="send-review-step" hidden>

@@ -294,8 +294,8 @@ export class Vault {
       const summary = payload.fields.transfer || payload.fields.runeTransfer
         ? payload.fields.summary
           + '\nTx: ' + forgePrepare.vsize + ' vB, network fee '
-          + forgePrepare.feeSat + ' sat at '
-          + forgePrepare.feeRateSatPerVb + ' sat/vB'
+          + forgePrepare.feeSat + ' Katoshi at '
+          + forgePrepare.feeRateSatPerVb + ' Katoshi/vB'
         : payload.fields.market
         ? payload.fields.summary
           + (payload.fields.market.action === 'buy'
@@ -308,15 +308,15 @@ export class Vault {
         ? payload.fields.summary
           + '\nCommit address (wallet-derived): ' + forgePrepare.commitAddress
           + '\nReveal: ' + forgePrepare.revealVsize + ' vB, fee '
-          + forgePrepare.revealFeeSat + ' sat, postage '
-          + forgePrepare.postageSat + ' sat, reserve '
-          + forgePrepare.reserveSat + ' sat'
+          + forgePrepare.revealFeeSat + ' Katoshi, postage '
+          + forgePrepare.postageSat + ' Katoshi, reserve '
+          + forgePrepare.reserveSat + ' Katoshi'
         : payload.fields.summary
           + '\nRunestone (wallet-derived): ' + forgePrepare.runestoneScriptHex
           + '\nTx: ' + forgePrepare.vsize + ' vB, network fee '
-          + forgePrepare.feeSat + ' sat at ' + forgePrepare.feeRateSatPerVb
-          + ' sat/vB, postage ' + forgePrepare.postageSat
-          + ' sat to your wallet';
+          + forgePrepare.feeSat + ' Katoshi at ' + forgePrepare.feeRateSatPerVb
+          + ' Katoshi/vB, postage ' + forgePrepare.postageSat
+          + ' Katoshi to your wallet';
       this.#pending.set(id, { canonical: payload.canonical, nonce: payload.fields.nonce, summary, fields: payload.fields, forgePrepare, expiresAt: payload.fields.expiresAt, origin: sender.origin });
       return { ok: true, result: { status: 'PENDING_USER_CONFIRMATION', requestId: id, summary } };
     }

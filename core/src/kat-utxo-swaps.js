@@ -13,13 +13,36 @@ const isUtxo = (u) => u && typeof u === 'object' && HEX64.test(u.txid ?? '')
   && Number.isInteger(u.vout) && u.vout >= 0
   && Number.isSafeInteger(u.amountSat) && u.amountSat > 0;
 
-// Protected = inscribed/locked, or at/below postage (unindexed-inscription guard).
+// Protected = inscribed/locked/rare-sat/rune/domain-bearing,
+// spendable===false, immature coinbase, unclassified, or at/below
+// postage (unindexed-inscription guard). KAT-2026-015: rare-sat-only
+// and unclassified UTXOs are never cardinal.
+const nonEmpty = (v) => (Array.isArray(v) && v.length > 0)
+  || (v && typeof v === 'object' && Object.keys(v).length > 0)
+  || (typeof v === 'string' && v.length > 0) || v === true;
 export function classifyUtxo(u) {
   if (!isUtxo(u)) return 'invalid';
   const inscribed = u.inscribed === true
     || (Array.isArray(u.inscriptions) && u.inscriptions.length > 0);
-  if (inscribed || u.locked === true || u.amountSat <= POSTAGE_SAT) return 'protected';
+  if (inscribed || u.locked === true || u.protected === true
+      || u.spendable === false || u.protectionUnknown === true
+      || u.hasClassified === false || u.classified === false
+      || u.unclassified === true
+      || nonEmpty(u.rareSat) || nonEmpty(u.rareSats) || nonEmpty(u.rare_sat)
+      || nonEmpty(u.runes) || nonEmpty(u.runeBalances)
+      || nonEmpty(u.domain) || nonEmpty(u.domains) || nonEmpty(u.katDomain)
+      || (u.coinbase === true
+        && !(Number.isInteger(u.confirmations) && u.confirmations >= 100))
+      || u.amountSat <= POSTAGE_SAT) return 'protected';
   return 'cardinal';
+}
+// Classification evidence: a gateway UTXO is spendable only when the
+// indexer explicitly classified it (hasClassified) or explicitly
+// reports protected/spendable booleans. Flag-stripped/unclassified
+// responses fail closed in plain-send selection (transfer.js).
+export function hasClassificationEvidence(u) {
+  return !!u && (u.hasClassified === true
+    || (typeof u.protected === 'boolean' && typeof u.spendable === 'boolean'));
 }
 export function partitionUtxos(utxos) {
   const cardinal = [], protectedUtxos = [], invalid = [];
@@ -142,4 +165,20 @@ export function buildSwapBuy({ listing, utxos, buyerAddress, treasuryAddress, ..
     return fail('VALUE_MISMATCH');
   return { ok: true, kind: 'swap-buy', proof: sel.proof, marketFeeSat,
     packet: makePacket(m.chainId, inputs, outputs, feeSat + (treasuryAddress ? 0 : marketFeeSat), m.nonce, m.expiresAt) };
+}
+
+// Descendant-chain guard used by extension/src/transfer.js (these
+// exports were missing on main — transfer.js failed to load).
+// Depth = unconfirmed ancestor chain length when the indexer reports
+// it; confirmed UTXOs are depth 0. Unconfirmed with unknown depth is
+// treated as at-the-limit (fail-closed: never selected for plain send).
+export const DESCENDANT_TARGET_MAX = 20;
+export function utxoChainDepth(u) {
+  if (!u || typeof u !== 'object') return DESCENDANT_TARGET_MAX;
+  for (const k of ['chainDepth', 'depth', 'ancestorCount', 'ancestors']) {
+    if (Number.isInteger(u[k]) && u[k] >= 0) return u[k];
+  }
+  if (Number.isInteger(u.confirmations) && u.confirmations > 0) return 0;
+  if (u.confirmed === true) return 0;
+  return DESCENDANT_TARGET_MAX;
 }
