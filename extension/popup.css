@@ -56,3 +56,14 @@ details{margin:12px 0}summary{cursor:pointer;color:#f59e0b;font-weight:700}
 #network-list .option:disabled{opacity:.55;cursor:not-allowed}
 #receive-qr,#btc-qr{background:#fff;border-radius:10px;margin:10px auto;display:block;padding:0}
 #receive-qr[hidden],#btc-qr[hidden]{display:none}
+
+/* KAT-2026-070 declutter: bounded panels, sticky tabs, no doom scroll */
+.asset-tabs{position:sticky;top:64px;z-index:15;background:#0f0f0f;padding:6px 0}
+#asset-panel{max-height:46vh;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
+#btc-history{max-height:38vh;overflow-y:auto;overscroll-behavior:contain}
+.hero-balance{padding:12px 16px}.balance{font-size:30px}
+.show-more{position:sticky;bottom:0;background:#262626}
+details.settings-sec{border:1px solid #2a2a2a;border-radius:10px;padding:10px 12px;margin:10px 0}
+details.settings-sec>summary{font-size:15px;color:#fff}
+.preview-detail .preview-box{height:220px}
+@media (max-height:640px){.hero-icon{width:56px;height:56px}.card{margin:10px 0;padding:12px}}

@@ -273,6 +273,19 @@ function assetTab(){return document.querySelector?.('.asset-tab.on')?.dataset.ta
 // blob URLs are revoked on lock.
 const previewCache=new Map(); // id -> {status,kind,url,text,error}
 let selectedInscriptionId=null;
+// KAT-2026-070 declutter: every long list renders one page at a time
+// (Show more), never the whole portfolio — no doom scroll, no 48
+// preview iframes at once. Page sizes are render caps only; counts
+// and totals always show the full number.
+const LIST_PAGE={inscriptions:12,runes:10,etched:10,activity:10,assetsRunes:10};
+const listShown={...LIST_PAGE};
+function moreButton(key,total,label){
+  if(listShown[key]>=total)return null;
+  const btn=document.createElement('button');btn.className='secondary show-more';
+  btn.textContent='Show more '+label+' ('+listShown[key]+' of '+total+')';
+  btn.onclick=()=>{listShown[key]+=LIST_PAGE[key];assetPanelSig='';renderAssetPanel();};
+  return btn;
+}
 let assetPanelSig='';
 function previewGateway(){return portfolioState?.gateway||gatewayState?.gateway||null;}
 function loadPreview(id){
@@ -341,7 +354,7 @@ function renderAssetPanel(){
   // Skip identical re-renders (15s poll) so preview iframes/images
   // are not torn down and refetched under the user.
   const sig=tab+'|'+JSON.stringify(portfolioState?.portfolio??null)
-    +'|'+selectedInscriptionId+'|'+(g?.height??'');
+    +'|'+selectedInscriptionId+'|'+JSON.stringify(listShown)+'|'+(g?.height??'');
   if(sig===assetPanelSig&&panel.childNodes?.length)return;
   assetPanelSig=sig;
   const net=['katTest','katRegtest'].includes(state?.wallet?.network)?state.wallet.network:'katTest';
@@ -376,10 +389,11 @@ function renderAssetPanel(){
       row(String(pf.inscriptionCount??pf.inscriptions.length)+' inscription(s)',
         'Open the Inscriptions tab for the list. Protected UTXOs are never spent as plain KAT.'),
       head('Runes')];
-    if(pf.runeBalances.length)for(const r of pf.runeBalances)
+    if(pf.runeBalances.length)for(const r of pf.runeBalances.slice(0,listShown.assetsRunes))
       nodes.push(row(runeName(r)+' · '+(r.displayAmount??'UNKNOWN')+(r.symbol?' '+r.symbol:''),
         'balance · id '+(r.id||'UNKNOWN')));
     else nodes.push(empty('No rune balances at this address ('+idx+').'));
+    {const m=moreButton('assetsRunes',pf.runeBalances.length,'runes');if(m)nodes.push(m);}
     nodes.push(empty(pf.etchedRunesKnown
       ?pf.etchedRuneCount+' rune(s) etched by you — see the Runes tab (shown even at premine 0).'
       :'Runes etched by you: UNKNOWN — this gateway does not report etchedRunes yet.'));
@@ -407,7 +421,7 @@ function renderAssetPanel(){
     }
     if(pf.inscriptions.length){
       const grid=document.createElement('div');grid.className='tile-grid';
-      for(const i of pf.inscriptions.slice(0,48)){
+      for(const i of pf.inscriptions.slice(0,listShown.inscriptions)){
         const tile=document.createElement('button');tile.className='tile';
         tile.append(previewBox(i));
         const name=document.createElement('span');name.className='tile-name';
@@ -419,8 +433,7 @@ function renderAssetPanel(){
         grid.append(tile);
       }
       nodes.push(grid);
-      if(pf.inscriptions.length>48)
-        nodes.push(empty('Showing first 48 previews of '+pf.inscriptions.length+'.'));
+      {const m=moreButton('inscriptions',pf.inscriptions.length,'inscriptions');if(m)nodes.push(m);}
     }else nodes.push(empty('No inscriptions at this address ('+idx+'). Protected UTXOs are never spent as plain KAT.'));
     if(pf.inscriptionsTruncated)nodes.push(empty('List truncated by the gateway — count above is the full total.'));
     panel.replaceChildren(...nodes);return;
@@ -429,7 +442,7 @@ function renderAssetPanel(){
     const nodes=[head('Rune balances')];
     if(pf.runeBalances.length){
       const grid=document.createElement('div');grid.className='tile-grid';
-      for(const r of pf.runeBalances){
+      for(const r of pf.runeBalances.slice(0,listShown.runes)){
         const pv=runePreview(r);
         const tile=document.createElement('div');tile.className='tile';
         const box=document.createElement('div');box.className='preview-box';
@@ -447,13 +460,14 @@ function renderAssetPanel(){
         tile.append(box,name,sub,sendBtn);grid.append(tile);
       }
       nodes.push(grid);
+      {const m=moreButton('runes',pf.runeBalances.length,'rune balances');if(m)nodes.push(m);}
     }
     else nodes.push(empty('No rune balances at this address ('+idx+'). A premine-0 etch holds no balance until minted.'));
     nodes.push(head('Etched by you'));
     if(!pf.etchedRunesKnown)
       nodes.push(empty('UNKNOWN — this gateway does not report etchedRunes yet (older gateway). '
         +'Balances above are live; etched-by-you is not claimed as none.'));
-    else if(pf.etchedRunes.length)for(const r of pf.etchedRunes)
+    else if(pf.etchedRunes.length){for(const r of pf.etchedRunes.slice(0,listShown.etched))
       nodes.push(row(runeName(r)+(r.symbol?' · '+r.symbol:''),
         'id '+(r.id||'UNKNOWN')
         +' · premine '+(r.premine??'UNKNOWN')
@@ -465,11 +479,12 @@ function renderAssetPanel(){
         +' · etched at height '+(r.height??'UNKNOWN')
         +(r.etchingTxid?' · etching tx '+r.etchingTxid:'')
         +(r.cenotaph?' · CENOTAPH':'')));
+      const m=moreButton('etched',pf.etchedRunes.length,'etched runes');if(m)nodes.push(m);}
     else nodes.push(empty('No runes etched by this address yet ('+idx+').'));
     panel.replaceChildren(...nodes);return;
   }
   const nodes=[head('Activity')];
-  if(pf.activity.length)for(const a of pf.activity){
+  if(pf.activity.length){for(const a of pf.activity.slice(0,listShown.activity)){
     const delta=a.deltaSat!==null&&a.deltaSat!==undefined
       ?(a.deltaSat>=0?'+':'')+(a.deltaSat/1e8).toFixed(8)+' KAT':'amount UNKNOWN';
     nodes.push(row((a.label||'Transfer')+' · '+delta,
@@ -480,6 +495,7 @@ function renderAssetPanel(){
       +(a.receivedSat&&a.sentSat?' · received '+(a.receivedSat/1e8).toFixed(8)
         +' / sent '+(a.sentSat/1e8).toFixed(8)+' KAT':'')
       +' · tx '+a.txid));
+  }const m=moreButton('activity',pf.activity.length,'activity');if(m)nodes.push(m);
   }else nodes.push(empty('No confirmed activity at this address yet ('+idx+').'));
   panel.replaceChildren(...nodes);
 }
@@ -1006,7 +1022,7 @@ function renderBtc(){
       {className:'asset-empty',textContent:'No transactions at this tb1p address yet (provider height '+(s.height??'UNKNOWN')+').'}));
     return;
   }
-  hist.replaceChildren(...s.history.slice(0,25).map((a)=>{
+  hist.replaceChildren(...s.history.slice(0,10).map((a)=>{
     const d=document.createElement('div');d.className='asset-row';
     const b=document.createElement('b');
     b.textContent=(a.deltaSat>=0?'Received':'Sent')+' · '
