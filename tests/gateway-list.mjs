@@ -4,7 +4,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { KAT_GATEWAYS, KAT_GENESIS_HASH, fetchGatewayList,
-  authorizeValueAction, broadcastSignedTx }
+  authorizeValueAction, broadcastSignedTx, evaluatePeerDiversity,
+  BOOTSTRAP_SEEDS, DNS_SEED_PLAN }
   from '../extension/src/gateway.js';
 import { classifyUtxo } from '../core/src/kat-utxo-swaps.js';
 import { spendableUtxoSelection } from '../extension/src/transfer.js';
@@ -17,8 +18,12 @@ assert.equal(KAT_GATEWAYS[1].witnessPubkey,
 assert.equal(KAT_GATEWAYS[2].witnessPubkey,
   '2892389f35abb4155dd6484aef5769717d84e735661a14166df53c9520164992');
 
+const DIVERSITY_OK = { v: 1, total: 3, inbound: 1, outbound: 2,
+  distinctGroups: 3, largestGroup: 1, asnKnown: false, distinctAsns: null,
+  seedSources: 1, verdict: 'ok' };
 const status = (over = {}) => ({ ok: true, chain: 'test', genesisHash: KAT_GENESIS_HASH, height: 4676,
-  indexerHeight: 4676, peers: 3, bestHash: 'aa'.repeat(32),
+  indexerHeight: 4676, peers: 3, peerDiversity: { ...DIVERSITY_OK },
+  bestHash: 'aa'.repeat(32),
   inscriptions: 944, environment: 'kat-testnet-gateway', ...over });
 const witness = (gw, over = {}) => ({ chain: 'test', genesisHash: KAT_GENESIS_HASH,
   gateway: gw.id, pubkey: gw.witnessPubkey, sig: 'AAAA',
@@ -180,5 +185,26 @@ let sel = spendableUtxoSelection([
 ]);
 assert.deepEqual(sel.eligible.map((u) => u.vout), [2, 3]);
 assert.equal(sel.excludedProtected.count, 2);
+
+// Phase 2 eclipse gate (fail-closed): mutate VERIFIED rows.
+{
+  const ecl = { ...DIVERSITY_OK, total: 8, inbound: 0, outbound: 8,
+    distinctGroups: 1, largestGroup: 8 };
+  env = await signedSetup();
+  list = await fetchGatewayList({ fetchImpl: env.fetchImpl, gateways: env.gws });
+  assert.equal(list.valueAuthorized, true, list.valueBlockReason);
+  list.gateways[0].peerDiversity = ecl;
+  const gate = authorizeValueAction(list.gateways);
+  assert.equal(gate.allowed, false);
+  assert.match(gate.reason, /peer diversity ECLIPSE-RISK/);
+  delete list.gateways[0].peerDiversity;
+  list.gateways[1].peerDiversity = { ...DIVERSITY_OK };
+  assert.match(authorizeValueAction(list.gateways).reason,
+    /peer diversity UNKNOWN/);
+  assert.equal(evaluatePeerDiversity(DIVERSITY_OK).verdict, 'ok');
+  assert.equal(DNS_SEED_PLAN.live, false);
+  assert.ok(BOOTSTRAP_SEEDS.filter((e) => /gateway[23]\./.test(e.host))
+    .every((e) => e.kind !== 'p2p'));
+}
 
 console.log('gateway-list: PASS');
