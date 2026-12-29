@@ -67,3 +67,11 @@ details.settings-sec{border:1px solid #2a2a2a;border-radius:10px;padding:10px 12
 details.settings-sec>summary{font-size:15px;color:#fff}
 .preview-detail .preview-box{height:220px}
 @media (max-height:640px){.hero-icon{width:56px;height:56px}.card{margin:10px 0;padding:12px}}
+
+/* KATRUNES asset inventory cards + selector (declutter: 6 cards max,
+   bounded panel above, paged lists — no doom scroll) */
+.inventory-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0}
+.inventory-card{background:#0f0f0f;border:1px solid #2a2a2a;border-radius:10px;padding:10px}
+.inventory-card b{display:block;color:#f59e0b;font-size:13px}
+.inventory-card span{display:block;color:#a3a3a3;font-size:11px;margin-top:4px;line-height:1.45;word-break:break-word}
+.inventory-card button{min-height:36px;padding:7px 10px;font-size:12px}

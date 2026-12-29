@@ -1,6 +1,6 @@
 {
   "name": "katordinals-wallet-extension",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "manifestVersion": 3,
   "network": "testnet/regtest only",
   "realFunds": false,
@@ -16,8 +16,8 @@
     },
     {
       "path": "background.js",
-      "bytes": 73079,
-      "sha256": "46e6da3cb4b36cf52b40cbacb2549057637e9ae8b7e2dfe16d82add75f296ae6"
+      "bytes": 73098,
+      "sha256": "2980a9b5b7f253384b655756f145f10fcafc5c5ab02065246e4e8801e77a93f7"
     },
     {
       "path": "content-bridge.js",
@@ -52,22 +52,27 @@
     {
       "path": "manifest.json",
       "bytes": 2055,
-      "sha256": "3cc08142c9e36a21dea018ae6edb11b6d75fe31c6b71c666d1d09844a5fff800"
+      "sha256": "67d401be9a1973c5fc42ac2f2eb31148d29e0de47dfbf0391ef87ded12bc43ba"
     },
     {
       "path": "popup.css",
-      "bytes": 7506,
-      "sha256": "d306e59dea2a0485aaf798712339d1606f2d9eee3ae2ceb807c7eb0ab111aace"
+      "bytes": 8797,
+      "sha256": "e2d006d8ff45f02ca49bdb82f6bc703686d59678d2f82bea07c62df2ecf49b66"
     },
     {
       "path": "popup.html",
-      "bytes": 23991,
-      "sha256": "296886d0568b799f05bb68525f02f32cfb980561a44ed0a8534c0d27db82d369"
+      "bytes": 24737,
+      "sha256": "36eabc13e7141ffa3cb265d62216fc84ad1bd9fa02123c3a136298911daa738c"
     },
     {
       "path": "popup.js",
-      "bytes": 80327,
-      "sha256": "eca642c857154c49e54eb95d4212a47d9215a9bc1d8217e2c5bed9a0064c2fa5"
+      "bytes": 84142,
+      "sha256": "2952abc99ad5e98a8489249e9869ca41950ee2813a57247e16aa89c7237baabf"
+    },
+    {
+      "path": "src/assets.js",
+      "bytes": 8742,
+      "sha256": "d07b4d8e3ccdd3a32ab28410b739e46cfc477fae9f7e87014ca52b6c29495df4"
     },
     {
       "path": "src/btc-send.js",
@@ -96,8 +101,8 @@
     },
     {
       "path": "src/gateway.js",
-      "bytes": 33567,
-      "sha256": "0c9526c325c177b37ca475881dad682fbdaf14bddc8adf4f322eb59c6d36c870"
+      "bytes": 39527,
+      "sha256": "79397f982c7636a57f88e9bdd57bc8ca63f5a62cbebe7444f3178d435af6ded6"
     },
     {
       "path": "src/handshake.js",
@@ -136,8 +141,8 @@
     },
     {
       "path": "src/psbt-packet.js",
-      "bytes": 54692,
-      "sha256": "7be4bcd1c8655e78e36193370c58dd9dec0b087c31eaac7e55c74ef79cb387ef"
+      "bytes": 54732,
+      "sha256": "bab2d0e860b17fb8a8252ea6a666eeba9f2c2e38676dd8215408da92a5979c48"
     },
     {
       "path": "src/qrcode.js",
@@ -155,6 +160,11 @@
       "sha256": "e92ce4371612f6b759804dabd67295e8b135cdcf2933fed4128a687d126b4eaf"
     },
     {
+      "path": "src/update-manifest.mjs",
+      "bytes": 9746,
+      "sha256": "ef613c5fee3e7b7ed84af150be1bee8ce9b0044ce5ab48d08c026c1a295514f5"
+    },
+    {
       "path": "src/vault-lifecycle.js",
       "bytes": 10951,
       "sha256": "1a4eada145d7415ba2dd2b06c72faa6e69dadbbcb96d4186bf591b5eaab22eb8"
@@ -167,7 +177,7 @@
   ],
   "zip": {
     "file": "katordinals-wallet-extension.zip",
-    "bytes": 563750,
-    "sha256": "fa2fc86ab1a3c6ff707de9c73184ad7b70abfc8026c8d7448a08db7aaad1a938"
+    "bytes": 594755,
+    "sha256": "c7d1e4362b6ff0a9e5ea38f14e1b6b6de3a88a1ce5bfdaa0ddc5776aa6c0ec18"
   }
 }

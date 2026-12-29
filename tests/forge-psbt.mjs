@@ -108,7 +108,7 @@ await test('etch: pending shows full breakdown, approve returns verifiable signe
   assert.match(b.sighashLabel, /DEFAULT/);
   for (const s of ['FORGE ETCH', 'TESTNET ONLY', OWN, 'Change: 89000',
     'Fee: ' + ETCH_FEE, 'OP_RETURN', 'Sighash: DEFAULT', 'Input 1:',
-    'premine 1000', 'cap 21000', 'amount 100', '0.001 KAT (100000 sat)',
+    'premine 1000', 'cap 21000', 'amount 100', '0.001 KAT (100000 Katoshi)',
     FORGE_ETCH_SERVICE_RECIPIENT, 'Runestone (wallet-derived)']) {
     assert.ok(ui[0].summary.includes(s), s);
   }

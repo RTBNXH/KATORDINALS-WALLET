@@ -22,6 +22,22 @@ wallet everywhere. Seeds/vaults never sync between devices.
 
 ## Latest — newest first
 
+- **2026-12-29 — KATRUNES rename + asset selector:** KAT Runes display
+  as **KATRUNES** / KatRune (Forge a KatRune = etch sublabel);
+  internal/API names (`runes`, `runeBalances`, `runeId`, `/runes`),
+  runestone encoding and Bitcoin Runes labels are unchanged. Katoshi
+  display (1 KAT = 100,000,000 Katoshi; BTC keeps sat). Assets tab
+  opens with inventory cards and Send offers a selector for KAT,
+  KATRUNES, Katordinals, KATLAS plots, characters and domains
+  (.kat/.kom/.rom/.8ie); categories the gateway does not index show
+  UNKNOWN — NOT INDEXED, never zero. Protected-UTXO categories
+  without a verified single-asset PSBT builder are blocked
+  fail-closed (never spent as plain KAT, no fake transfers); KAT and
+  KatRune sends keep the existing review/sign PSBT safety. Declutter
+  caps retained (paged lists, bounded panel). Test:
+  `tests/asset-selector.mjs`. Hardware verification pending.
+
+- **Rare KATs (2026-12-29):** Rare Satoshis display as **Rare KATs** (unit Katoshi) — milestone moments are Rare KATs. API/internal aliases (`rare-sat`, `rareSats`, `/rare-sats`) are kept for compatibility; Rare KAT UTXOs stay protected, never spent as plain KAT.
 - **2026-12-26 — network selector on every surface (v0.5.0):** the header network pill (extension popup + side panel, desktop, Android — one shared UI) opens a **Select Network** modal, and switching actually works: address, balance, unit, assets, history, send validation and explorer all follow the network; UTXOs are never mixed; the choice persists in prefs; switching mid-send cancels the draft with a notice. **KAT Testnet** LIVE (default). **Bitcoin Testnet** LIVE: same seed, BIP86 coin 1 → tb1p; balance/UTXOs/history via keyless Esplora (mempool.space testnet primary, blockstream.info fallback, provider named in the UI); Receive QR (KAT + BTC); tBTC send built/BIP341-signed/broadcast with the same 3-step review flow; Ordinals/Runes on BTC testnet are UNKNOWN — NOT INDEXED (no indexer configured, nothing faked). **Fractal Bitcoin Testnet** shown NOT CONFIGURED, disabled (no keyless CORS route verified). **Bitcoin, Fractal Bitcoin and KAT mainnets** visible but LOCKED "NOT LIVE — PRE-AUDIT / Phase 2 gate", not selectable, and no mainnet signer or address can be constructed in this build. **Coin types:** KAT testnet primary is now coin **1** for NEW vaults (matches web/paper wallet); existing vaults keep their legacy coin **3001** address — detected, derived, and labelled "LEGACY coin 3001", never silently switched (their FORGE/transfer signer and stored path are byte-for-byte unchanged; coin-1 vaults sign FORGE from the primary path). Extension version 0.4.2 → **0.5.0** (no new tag created; v0.4.3 tag untouched). Tests: `tests/network-selector.mjs` (derivation vectors from the public BIP39 test phrase, network model, mocked Esplora, full mocked BTC send with witness-signature verification) plus the full regression suite. See `NETWORK-SELECTOR-2026-12-26.md`.
 
 - **2026-12-22 — previews, rune Send, two-step approve-then-sign:**

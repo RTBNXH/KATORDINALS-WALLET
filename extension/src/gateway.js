@@ -285,8 +285,8 @@ export function parseEtchedRunes(json) {
 
 const ACTIVITY_LABELS = {
   coinbase: 'Mining reward', mining: 'Mining reward',
-  etch: 'Rune etch', etched: 'Rune etch', 'rune-etch': 'Rune etch',
-  mint: 'Rune mint', 'rune-mint': 'Rune mint',
+  etch: 'KatRune forge (etch)', etched: 'KatRune forge (etch)', 'rune-etch': 'KatRune forge (etch)',
+  mint: 'KatRune mint', 'rune-mint': 'KatRune mint',
   inscribe: 'Inscription', inscription: 'Inscription',
   'inscribe-commit': 'Inscription commit',
   'inscribe-reveal': 'Inscription reveal',
@@ -341,6 +341,12 @@ export function parsePortfolio(json, address) {
         size: nonNegInt(i.size), height: nonNegInt(i.height),
         confirmations: nonNegInt(i.confirmations),
         owner: strOrNull(i.owner), burned: i.burned === true,
+        // Explicit asset classification metadata only (KATLAS plot /
+        // character / domain); absent = unclassified Katordinal.
+        kind: strOrNull(i.kind) || strOrNull(i.category),
+        name: strOrNull(i.name), domain: strOrNull(i.domain),
+        characterName: strOrNull(i.characterName),
+        plotId: nonNegInt(i.plotId) ?? nonNegInt(i.katlasPlotId),
         // Location outpoint (for rune-send inscription-overlap refusal).
         // contentUrl/previewUrl from the gateway are NOT trusted or
         // carried: preview URLs are derived in preview.js from the
@@ -379,6 +385,26 @@ export function parsePortfolio(json, address) {
     runeOutpointsKnown: Array.isArray(json.runeOutpoints),
     etchedRunes,
     etchedRunesKnown,
+    // Optional dedicated asset arrays. Absent field stays null so the
+    // UI shows UNKNOWN — NOT INDEXED, never an invented zero.
+    domains: Array.isArray(json.domains) ? json.domains
+      .filter((d) => d && typeof d === 'object'
+        && (strOrNull(d.name) || strOrNull(d.domain)))
+      .map((d) => ({ name: strOrNull(d.name) || strOrNull(d.domain),
+        id: strOrNull(d.id),
+        txid: /^[0-9a-f]{64}$/.test(d.txid ?? '') ? d.txid : null,
+        vout: Number.isInteger(d.vout) && d.vout >= 0 ? d.vout : null })) : null,
+    katlasPlots: Array.isArray(json.katlasPlots) || Array.isArray(json.katlas)
+      ? (json.katlasPlots || json.katlas)
+        .filter((d) => d && typeof d === 'object')
+        .map((d) => ({ plotId: nonNegInt(d.plotId) ?? nonNegInt(d.katlasPlotId)
+            ?? nonNegInt(d.id), name: strOrNull(d.name),
+          id: strOrNull(d.inscriptionId) || strOrNull(d.id) })) : null,
+    characters: Array.isArray(json.characters) ? json.characters
+      .filter((d) => d && typeof d === 'object'
+        && (strOrNull(d.characterName) || strOrNull(d.name) || strOrNull(d.id)))
+      .map((d) => ({ characterName: strOrNull(d.characterName)
+          || strOrNull(d.name), id: strOrNull(d.id) })) : null,
     etchedRuneCount: nonNegInt(json.etchedRuneCount) ?? etchedRunes.length,
     activity: arr(json.activity)
       .filter((a) => a && typeof a === 'object' && strOrNull(a.txid))

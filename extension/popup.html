@@ -72,7 +72,7 @@
     <div id="create-step-5" class="card" hidden>
       <h2>Safety checklist</h2>
       <label class="check"><input class="safety" type="checkbox"> I saved the phrase offline and understand it cannot be recovered by support.</label>
-      <label class="check"><input class="safety" type="checkbox"> Inscription/Rune UTXOs are protected assets; ordinary sends must never spend them as plain KAT.</label>
+      <label class="check"><input class="safety" type="checkbox"> Katordinal/KatRune/KATLAS/character/domain UTXOs are protected assets; ordinary sends must never spend them as plain KAT.</label>
       <label class="check"><input class="safety" type="checkbox"> This is pre-audit testnet/regtest software and I will not fund it with real money.</label>
       <label class="check" id="create-replace-row" hidden><input id="create-replace" type="checkbox"> Replace the existing wallet on this device. I saved its recovery material.</label>
       <p id="create-error" class="form-error" role="alert" hidden></p>
@@ -148,13 +148,18 @@
     <div id="send-panel" class="card" hidden>
       <h3 id="send-title">Send KAT testnet</h3>
       <p class="steps" id="send-step-label">Step 1 of 3 — Enter</p>
-      <p class="hint" id="send-hint">tkat1p destinations only — mainnet kat1 is rejected. Inscription/rune UTXOs are protected and never spent as plain KAT. You review and approve the exact fee, then sign on a separate screen.</p>
+      <p class="hint" id="send-hint">tkat1p destinations only — mainnet kat1 is rejected. Katordinal/KatRune/KATLAS/character/domain UTXOs are protected and never spent as plain KAT. You review and approve the exact fee, then sign on a separate screen.</p>
       <div id="send-form">
       <label>Asset<select id="send-asset">
         <option value="kat" selected>KAT (testnet)</option>
-        <option value="rune">Runes</option>
+        <option value="katrunes">KATRUNES</option>
+        <option value="katordinals">Katordinals — protected</option>
+        <option value="katlas">KATLAS plots — protected</option>
+        <option value="characters">Characters — protected</option>
+        <option value="domains">Domains (.kat/.kom/.rom/.8ie) — protected</option>
       </select></label>
-      <label id="send-rune-row" hidden>Rune<select id="send-rune"></select></label>
+      <label id="send-rune-row" hidden>KatRune<select id="send-rune"></select></label>
+      <label id="send-item-row" hidden>Item<select id="send-item"></select></label>
       <label>Destination address<input id="send-destination" class="mono" autocomplete="off" spellcheck="false" placeholder="tkat1p…"></label>
       <label><span id="send-amount-label">Amount (KAT)</span><input id="send-amount" inputmode="decimal" autocomplete="off" placeholder="1.5"></label>
       <label>Fee rate (Katoshi/vB)<select id="send-fee-rate">
@@ -183,7 +188,7 @@
     <div class="segmented asset-tabs">
       <button class="asset-tab on" data-tab="assets">Assets</button>
       <button class="asset-tab" data-tab="inscriptions">Inscriptions</button>
-      <button class="asset-tab" data-tab="runes">Runes</button>
+      <button class="asset-tab" data-tab="runes">KATRUNES</button>
       <button class="asset-tab" data-tab="activity">Activity</button>
     </div>
     <div id="asset-panel" class="card empty">Testnet balance UNKNOWN — connecting to the read-only gateway. No amount is invented.</div>

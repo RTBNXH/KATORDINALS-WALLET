@@ -11,6 +11,7 @@ import qrcode from './src/qrcode.js';
 import { fetchInscriptionContent, sandboxHtml, classifyContent, runePreview }
   from './src/preview.js';
 import { formatRuneDisplayAmount } from './src/transfer.js';
+import { assertSendAllowed, buildAssetInventory } from './src/assets.js';
 const $=(id)=>document.getElementById(id);
 const send=(msg)=>new Promise((resolve)=>chrome.runtime.sendMessage(msg,(r)=>resolve(chrome.runtime.lastError?{ok:false,error:'UNAUTHORIZED'}:r)));
 let state=null, screen='welcome', currentRequestId=null, currentConsentId=null;
@@ -260,7 +261,8 @@ async function refreshGatewayList(force=false){
   gatewayListInFlight=false;renderGatewayList();
 }
 function assetTab(){return document.querySelector?.('.asset-tab.on')?.dataset.tab||'assets';}
-// Live portfolio tabs: Assets / Inscriptions / Runes / Activity.
+// Live portfolio tabs: Assets / Inscriptions / KATRUNES / Activity.
+// Internal/API names (runes, runeBalances, runeId) unchanged.
 // All gateway strings go through textContent only.
 // Etched-by-you runes render even at premine/balance 0; when an
 // older gateway omits etchedRunes the tab says UNKNOWN, not none.
@@ -273,6 +275,19 @@ function assetTab(){return document.querySelector?.('.asset-tab.on')?.dataset.ta
 // blob URLs are revoked on lock.
 const previewCache=new Map(); // id -> {status,kind,url,text,error}
 let selectedInscriptionId=null;
+// KAT-2026-070 declutter: every long list renders one page at a time
+// (Show more), never the whole portfolio — no doom scroll, no 48
+// preview iframes at once. Page sizes are render caps only; counts
+// and totals always show the full number.
+const LIST_PAGE={inscriptions:12,runes:10,etched:10,activity:10,assetsRunes:10};
+const listShown={...LIST_PAGE};
+function moreButton(key,total,label){
+  if(listShown[key]>=total)return null;
+  const btn=document.createElement('button');btn.className='secondary show-more';
+  btn.textContent='Show more '+label+' ('+listShown[key]+' of '+total+')';
+  btn.onclick=()=>{listShown[key]+=LIST_PAGE[key];assetPanelSig='';renderAssetPanel();};
+  return btn;
+}
 let assetPanelSig='';
 function previewGateway(){return portfolioState?.gateway||gatewayState?.gateway||null;}
 function loadPreview(id){
@@ -341,7 +356,7 @@ function renderAssetPanel(){
   // Skip identical re-renders (15s poll) so preview iframes/images
   // are not torn down and refetched under the user.
   const sig=tab+'|'+JSON.stringify(portfolioState?.portfolio??null)
-    +'|'+selectedInscriptionId+'|'+(g?.height??'');
+    +'|'+selectedInscriptionId+'|'+JSON.stringify(listShown)+'|'+(g?.height??'');
   if(sig===assetPanelSig&&panel.childNodes?.length)return;
   assetPanelSig=sig;
   const net=['katTest','katRegtest'].includes(state?.wallet?.network)?state.wallet.network:'katTest';
@@ -354,9 +369,9 @@ function renderAssetPanel(){
     const b=document.createElement('b');b.textContent=title;
     const s=document.createElement('span');s.textContent=detail;d.append(b,s);return d;};
   const empty=(t)=>{const p=document.createElement('p');p.className='asset-empty';p.textContent=t;return p;};
-  const runeName=(r)=>r.spacedName||r.name||r.id||'UNKNOWN rune';
+  const runeName=(r)=>r.spacedName||r.name||r.id||'UNKNOWN KatRune';
   if(!pf){
-    const names={assets:'Assets',inscriptions:'Inscriptions',runes:'Runes',activity:'Activity'};
+    const names={assets:'Assets',inscriptions:'Inscriptions',runes:'KATRUNES',activity:'Activity'};
     panel.replaceChildren(empty(tab==='assets'&&g&&g.ok&&formatKat(g.balanceKat)
       ?formatKat(g.balanceKat)+' testnet — live from the read-only gateway at height '+height+'. Loading portfolio…'
       :(names[tab]||'Assets')+' UNKNOWN — gateway '+(g?'offline/unreachable or portfolio not loaded yet':'connecting')
@@ -365,24 +380,42 @@ function renderAssetPanel(){
   }
   const idx='indexer height '+(pf.height??'UNKNOWN');
   if(tab==='assets'){
-    const nodes=[head('KAT testnet'),
+    // Inventory cards first (6 max — declutter, no doom scroll):
+    // KAT / KATRUNES / Katordinals / KATLAS / characters / domains.
+    const inv=document.createElement('div');inv.className='inventory-grid';
+    for(const c of buildAssetInventory(pf)){
+      const d=document.createElement('div');d.className='inventory-card';
+      const b=document.createElement('b');
+      b.textContent=c.label+' · '+(c.count===null?'UNKNOWN':c.count);
+      const sp=document.createElement('span');sp.textContent=c.detail;
+      d.append(b,sp);
+      if(c.items.length){const it=document.createElement('span');
+        it.textContent=c.items.slice(0,4).map((i)=>i.label).join(' · ');
+        d.append(it);}
+      const btn=document.createElement('button');btn.className='secondary';
+      btn.textContent=c.sendable?'Send':'Send (protected)';
+      btn.onclick=()=>openAssetSend(c.id);
+      d.append(btn);inv.append(d);
+    }
+    const nodes=[inv,head('KAT testnet'),
       row(formatKat(pf.balanceKat)||'UNKNOWN',
         'spendable '+((pf.spendableSat??0)/1e8).toFixed(8)+' KAT · '
         +(pf.utxoCount??'UNKNOWN')+' UTXO(s)'
         +(pf.protectedUtxoCount!==null&&pf.protectedUtxoCount!==undefined
-          ?' · '+pf.protectedUtxoCount+' protected (inscription/rune)':'')
+          ?' · '+pf.protectedUtxoCount+' protected (Katordinal/KatRune/KATLAS/character/domain)':'')
         +' · '+idx+'. Testnet coins have no value.'),
       head('Inscriptions'),
       row(String(pf.inscriptionCount??pf.inscriptions.length)+' inscription(s)',
         'Open the Inscriptions tab for the list. Protected UTXOs are never spent as plain KAT.'),
-      head('Runes')];
-    if(pf.runeBalances.length)for(const r of pf.runeBalances)
+      head('KATRUNES')];
+    if(pf.runeBalances.length)for(const r of pf.runeBalances.slice(0,listShown.assetsRunes))
       nodes.push(row(runeName(r)+' · '+(r.displayAmount??'UNKNOWN')+(r.symbol?' '+r.symbol:''),
         'balance · id '+(r.id||'UNKNOWN')));
-    else nodes.push(empty('No rune balances at this address ('+idx+').'));
+    else nodes.push(empty('No KatRune balances at this address ('+idx+').'));
+    {const m=moreButton('assetsRunes',pf.runeBalances.length,'KatRunes');if(m)nodes.push(m);}
     nodes.push(empty(pf.etchedRunesKnown
-      ?pf.etchedRuneCount+' rune(s) etched by you — see the Runes tab (shown even at premine 0).'
-      :'Runes etched by you: UNKNOWN — this gateway does not report etchedRunes yet.'));
+      ?pf.etchedRuneCount+' KatRune(s) forged (etched) by you — see the KATRUNES tab (shown even at premine 0).'
+       :'KatRunes forged (etched) by you: UNKNOWN — this gateway does not report etchedRunes yet.'));
     panel.replaceChildren(...nodes);return;
   }
   if(tab==='inscriptions'){
@@ -407,7 +440,7 @@ function renderAssetPanel(){
     }
     if(pf.inscriptions.length){
       const grid=document.createElement('div');grid.className='tile-grid';
-      for(const i of pf.inscriptions.slice(0,48)){
+      for(const i of pf.inscriptions.slice(0,listShown.inscriptions)){
         const tile=document.createElement('button');tile.className='tile';
         tile.append(previewBox(i));
         const name=document.createElement('span');name.className='tile-name';
@@ -419,17 +452,16 @@ function renderAssetPanel(){
         grid.append(tile);
       }
       nodes.push(grid);
-      if(pf.inscriptions.length>48)
-        nodes.push(empty('Showing first 48 previews of '+pf.inscriptions.length+'.'));
+      {const m=moreButton('inscriptions',pf.inscriptions.length,'inscriptions');if(m)nodes.push(m);}
     }else nodes.push(empty('No inscriptions at this address ('+idx+'). Protected UTXOs are never spent as plain KAT.'));
     if(pf.inscriptionsTruncated)nodes.push(empty('List truncated by the gateway — count above is the full total.'));
     panel.replaceChildren(...nodes);return;
   }
   if(tab==='runes'){
-    const nodes=[head('Rune balances')];
+    const nodes=[head('KatRune balances')];
     if(pf.runeBalances.length){
       const grid=document.createElement('div');grid.className='tile-grid';
-      for(const r of pf.runeBalances){
+      for(const r of pf.runeBalances.slice(0,listShown.runes)){
         const pv=runePreview(r);
         const tile=document.createElement('div');tile.className='tile';
         const box=document.createElement('div');box.className='preview-box';
@@ -447,13 +479,14 @@ function renderAssetPanel(){
         tile.append(box,name,sub,sendBtn);grid.append(tile);
       }
       nodes.push(grid);
+      {const m=moreButton('runes',pf.runeBalances.length,'KatRune balances');if(m)nodes.push(m);}
     }
-    else nodes.push(empty('No rune balances at this address ('+idx+'). A premine-0 etch holds no balance until minted.'));
-    nodes.push(head('Etched by you'));
+    else nodes.push(empty('No KatRune balances at this address ('+idx+'). A premine-0 forge (etch) holds no balance until minted.'));
+    nodes.push(head('Forged by you (etched)'));
     if(!pf.etchedRunesKnown)
       nodes.push(empty('UNKNOWN — this gateway does not report etchedRunes yet (older gateway). '
         +'Balances above are live; etched-by-you is not claimed as none.'));
-    else if(pf.etchedRunes.length)for(const r of pf.etchedRunes)
+    else if(pf.etchedRunes.length){for(const r of pf.etchedRunes.slice(0,listShown.etched))
       nodes.push(row(runeName(r)+(r.symbol?' · '+r.symbol:''),
         'id '+(r.id||'UNKNOWN')
         +' · premine '+(r.premine??'UNKNOWN')
@@ -462,24 +495,26 @@ function renderAssetPanel(){
         +(r.terms?' · mint amount '+(r.terms.amount??'UNKNOWN')
           +' / cap '+(r.terms.cap??'UNKNOWN')
           +' · '+(r.terms.mintable?'mintable now':'not mintable now'):' · no mint terms')
-        +' · etched at height '+(r.height??'UNKNOWN')
-        +(r.etchingTxid?' · etching tx '+r.etchingTxid:'')
+        +' · forged (etched) at height '+(r.height??'UNKNOWN')
+        +(r.etchingTxid?' · forge (etching) tx '+r.etchingTxid:'')
         +(r.cenotaph?' · CENOTAPH':'')));
-    else nodes.push(empty('No runes etched by this address yet ('+idx+').'));
+      const m=moreButton('etched',pf.etchedRunes.length,'forged KatRunes');if(m)nodes.push(m);}
+    else nodes.push(empty('No KatRunes forged (etched) by this address yet ('+idx+').'));
     panel.replaceChildren(...nodes);return;
   }
   const nodes=[head('Activity')];
-  if(pf.activity.length)for(const a of pf.activity){
+  if(pf.activity.length){for(const a of pf.activity.slice(0,listShown.activity)){
     const delta=a.deltaSat!==null&&a.deltaSat!==undefined
       ?(a.deltaSat>=0?'+':'')+(a.deltaSat/1e8).toFixed(8)+' KAT':'amount UNKNOWN';
     nodes.push(row((a.label||'Transfer')+' · '+delta,
       'height '+(a.height??'UNKNOWN')+' · '+(a.confirmations??'UNKNOWN')+' conf'
-      +(a.runeName?' · rune '+a.runeName:'')
-      +(a.runeId?' · rune id '+a.runeId:'')
+      +(a.runeName?' · KatRune '+a.runeName:'')
+      +(a.runeId?' · KatRune id '+a.runeId:'')
       +(a.inscriptionId?' · inscription '+a.inscriptionId:'')
       +(a.receivedSat&&a.sentSat?' · received '+(a.receivedSat/1e8).toFixed(8)
         +' / sent '+(a.sentSat/1e8).toFixed(8)+' KAT':'')
       +' · tx '+a.txid));
+  }const m=moreButton('activity',pf.activity.length,'activity');if(m)nodes.push(m);
   }else nodes.push(empty('No confirmed activity at this address yet ('+idx+').'));
   panel.replaceChildren(...nodes);
 }
@@ -518,7 +553,7 @@ function renderSignBreakdown(b){
   if(title)title.textContent=b?.market
     ?'MARKET '+b.market.action.toUpperCase()+' — review & sign (TESTNET)'
     :b?.runeTransfer
-    ?'Send runes — review & sign (TESTNET)'
+    ?'Send KATRUNES — review & sign (TESTNET)'
     :b?.transfer
     ?'Send KAT — review & sign (TESTNET)'
     :b?.forge?'FORGE '+b.forge.action+' — review & sign (TESTNET)':'Review transaction';
@@ -531,9 +566,9 @@ function renderSignBreakdown(b){
         :'Approving signs a BIP340 ownership proof to cancel your listing — no transaction, no funds move.')
       +' Rejecting signs nothing. The site cannot see your phrase, password, or keys.'
     :b?.runeTransfer
-    ?'KAT TESTNET ONLY (tkat1) — testnet coins/runes have no value. Approving on this screen signs nothing; you sign on the next screen and the signed tx returns to the site above, which broadcasts it. Rune remainder/other runes return to you via the rune-change output.'
+    ?'KAT TESTNET ONLY (tkat1) — testnet coins/KatRunes have no value. Approving on this screen signs nothing; you sign on the next screen and the signed tx returns to the site above, which broadcasts it. KatRune remainder/other KatRunes return to you via the KatRune-change output.'
     :b?.transfer
-    ?'KAT TESTNET ONLY (tkat1) — testnet coins have no value. Approving returns a signed tx to the site above, which broadcasts it; the wallet does not broadcast site requests. Protected inscription/rune UTXOs are never spent by a Send.'
+    ?'KAT TESTNET ONLY (tkat1) — testnet coins have no value. Approving returns a signed tx to the site above, which broadcasts it; the wallet does not broadcast site requests. Protected Katordinal/KatRune/KATLAS/character/domain UTXOs are never spent by a Send.'
     :b?.forge
     ?'KAT TESTNET ONLY (tkat1) — testnet coins have no value. Mainnet kat1 destinations are rejected. Approving returns a signed PSBT/tx to the site above; the wallet does not broadcast. Rejecting signs nothing. The site cannot see your phrase, password, or keys.'
     :'Pre-audit testnet/regtest only. Legacy packet signature bytes are simulated until external audit — nothing is broadcast.';
@@ -564,20 +599,20 @@ function renderSignBreakdown(b){
     line('Network','KAT TESTNET ONLY — tkat1 addresses, no real funds');
   }
   if(b.runeTransfer){
-    line('Send runes',b.runeTransfer.amount+' raw units of '
+    line('Send KATRUNES',b.runeTransfer.amount+' raw units of '
       +(b.runeTransfer.name?b.runeTransfer.name+' ':'')
       +'('+b.runeTransfer.runeId+')');
     line('Destination',b.runeTransfer.destination
       +' · postage '+b.runeTransfer.postageSat+' Katoshi');
-    line('Rune change',b.runeTransfer.runeChangeSat
-      ?'Remainder/other runes return to you · postage '
+    line('KatRune change',b.runeTransfer.runeChangeSat
+      ?'Remainder/other KatRunes return to you · postage '
         +b.runeTransfer.runeChangeSat+' Katoshi'
       :'None — full amount sent');
     line('Network','KAT TESTNET ONLY — tkat1 addresses, no real funds');
   }
   if(b.forge){
     line('FORGE action',b.forge.action==='etch'
-      ?'Etch rune '+b.forge.name+(b.forge.symbol?' · symbol '+b.forge.symbol:'')
+      ?'Forge a KatRune (etch) '+b.forge.name+(b.forge.symbol?' · symbol '+b.forge.symbol:'')
         +' · divisibility '+(b.forge.divisibility??0)
         +' · premine '+(b.forge.premine??'0')
         +(b.forge.terms?' · mint terms cap '+(b.forge.terms.cap??'none')
@@ -599,7 +634,7 @@ function renderSignBreakdown(b){
     if(b.forgePrepare&&b.forgePrepare.runestoneScriptHex)line('Runestone (wallet-derived)',
       b.forgePrepare.runestoneScriptHex+' · '+b.forgePrepare.vsize+' vB · network fee '
       +b.forgePrepare.feeSat+' Katoshi at '+b.forgePrepare.feeRateSatPerVb+' Katoshi/vB · postage '
-      +b.forgePrepare.postageSat+' Katoshi to your wallet (rune-bearing)');
+      +b.forgePrepare.postageSat+' Katoshi to your wallet (KatRune-bearing)');
     if(b.forge.action==='etch')line('FORGE service fee',
       '0.001 KAT ('+b.forge.serviceFeeSat+' Katoshi) to '+b.forge.serviceFeeRecipient);
     line('Network','KAT TESTNET ONLY — tkat1 addresses, no real funds');
@@ -614,7 +649,7 @@ function renderSignBreakdown(b){
     ?'OP_RETURN data ('+(o.dataHex.length/2)+' bytes): '+o.dataHex.slice(0,96)+(o.dataHex.length>96?'…':'')+' — 0 Katoshi'
     :o.role==='commit'?'Commit: '+o.amountSat
       +' Katoshi → wallet-derived commit address (postage + reveal fee reserve)'
-    :(o.role==='forge-fee'?'FORGE service fee: ':o.role==='destination'?'Destination (postage, rune-bearing): ':o.role==='asset'?'Asset: ':o.role==='seller-payment'?'Seller payment: ':o.role==='market-fee'?'Market fee: ':o.role==='rune-change'?'Rune change (postage): ':o.role==='change'?'Change: ':'Send ')
+    :(o.role==='forge-fee'?'FORGE service fee: ':o.role==='destination'?'Destination (postage, KatRune-bearing): ':o.role==='asset'?'Asset: ':o.role==='seller-payment'?'Seller payment: ':o.role==='market-fee'?'Market fee: ':o.role==='rune-change'?'KatRune change (postage): ':o.role==='change'?'Change: ':'Send ')
       +o.amountSat+' Katoshi → '+o.address).join('\n'));
   if(b.forge||b.transfer||b.runeTransfer||b.market?.action==='buy')line('Change',b.changeAddress
     ?b.changeSat+' Katoshi back to your wallet '+b.changeAddress
@@ -832,7 +867,7 @@ function drawRestoreAccounts(){
     bal.textContent=a.known
       ?(formatKat(a.balanceKat)??'balance UNKNOWN')+' · '
         +(a.inscriptionCount??'UNKNOWN')+' inscription(s) · '
-        +(a.runeCount??'UNKNOWN')+' rune balance(s)'
+        +(a.runeCount??'UNKNOWN')+' KatRune balance(s)'
       :'Balance UNKNOWN — gateway unreachable (not zero)';
     b.append(t,addr,bal);
     b.onclick=()=>{restoreSelection=a.coinType;
@@ -1006,7 +1041,7 @@ function renderBtc(){
       {className:'asset-empty',textContent:'No transactions at this tb1p address yet (provider height '+(s.height??'UNKNOWN')+').'}));
     return;
   }
-  hist.replaceChildren(...s.history.slice(0,25).map((a)=>{
+  hist.replaceChildren(...s.history.slice(0,10).map((a)=>{
     const d=document.createElement('div');d.className='asset-row';
     const b=document.createElement('b');
     b.textContent=(a.deltaSat>=0?'Received':'Sent')+' · '
@@ -1114,29 +1149,55 @@ function populateRuneSelect(selectedId){
   if(selectedId)sel.value=selectedId;
   updateSendAssetUi();
 }
+function populateItemSelect(){
+  const cat=$('send-asset').value;
+  const card=buildAssetInventory(portfolioState?.portfolio||{})
+    .find((c)=>c.id===cat);
+  const items=card?.items||[];
+  $('send-item').replaceChildren(...items.map((i)=>{
+    const o=document.createElement('option');o.value=i.id||i.label;
+    o.textContent=i.label+(i.outpoint?' · '+i.outpoint:'');return o;}));
+  $('send-item-row').hidden=!items.length||cat==='kat'||cat==='katrunes';
+}
+function openAssetSend(cat){
+  $('send-panel').hidden=false;
+  $('send-asset').value=cat;
+  populateRuneSelect();populateItemSelect();updateSendAssetUi();
+  sendStage('enter');$('send-destination').focus?.();
+  const gate=assertSendAllowed(cat);
+  setStatus(gate.ok?'Send: enter destination and amount, then Review send.'
+    :gate.reason);
+}
 function updateSendAssetUi(){
-  const isRune=$('send-asset').value==='rune';
+  const cat=$('send-asset').value;
+  const isRune=cat==='katrunes';
   $('send-rune-row').hidden=!isRune;
-  $('send-title').textContent=isRune?'Send runes (testnet)':'Send KAT testnet';
+  populateItemSelect();
+  const titles={kat:'Send KAT testnet',katrunes:'Send KATRUNES (testnet)',
+    katordinals:'Send Katordinal (protected)',katlas:'Send KATLAS plot (protected)',
+    characters:'Send character (protected)',domains:'Send domain (protected)'};
+  $('send-title').textContent=titles[cat]||'Send (testnet)';
   const bal=(portfolioState?.portfolio?.runeBalances||[])
     .find((r)=>r.id===$('send-rune').value);
   $('send-amount-label').textContent=isRune
-    ?'Amount ('+(bal?(bal.spacedName||bal.name||bal.id):'runes')
+    ?'Amount ('+(bal?(bal.spacedName||bal.name||bal.id):'KatRunes')
       +', balance '+(bal?.displayAmount??'UNKNOWN')
       +(bal?.symbol?' '+bal.symbol:'')+')'
     :'Amount (KAT)';
   $('send-amount').placeholder=isRune?'10.00':'1.5';
-  $('send-hint').textContent=isRune
-    ?'tkat1p destinations only — mainnet kat1 is rejected. Remainder and any other runes on the spent UTXO return to you. Review and approve the exact amount and fee, then sign on a separate screen.'
-    :'tkat1p destinations only — mainnet kat1 is rejected. Inscription/rune UTXOs are protected and never spent as plain KAT. You review and approve the exact fee, then sign on a separate screen.';
+  const gate=assertSendAllowed(cat);
+  $('send-hint').textContent=!gate.ok?gate.reason
+    :isRune
+    ?'tkat1p destinations only — mainnet kat1 is rejected. Remainder and any other KatRunes on the spent UTXO return to you. Review and approve the exact amount and fee, then sign on a separate screen.'
+    :'tkat1p destinations only — mainnet kat1 is rejected. Katordinal/KatRune/KATLAS/character/domain UTXOs are protected and never spent as plain KAT. You review and approve the exact fee, then sign on a separate screen.';
 }
 function openRuneSend(runeId){
   $('send-panel').hidden=false;
-  $('send-asset').value='rune';
+  $('send-asset').value='katrunes';
   populateRuneSelect(runeId);
   sendStage('enter');
   $('send-destination').focus?.();
-  setStatus('Send runes: enter destination and amount, then Review send.');
+  setStatus('Send KATRUNES: enter destination and amount, then Review send.');
 }
 function sendStage(stage){
   $('send-form').hidden=stage!=='enter';
@@ -1151,7 +1212,7 @@ function sendStage(stage){
     :stage==='review'?'Step 2 of 3 — Review & approve'
     :'Step 3 of 3 — Signature';
 }
-$('send-asset').onchange=()=>{populateRuneSelect();};
+$('send-asset').onchange=()=>{populateRuneSelect();populateItemSelect();updateSendAssetUi();};
 $('send-rune').onchange=updateSendAssetUi;
 $('quick-send').onclick=()=>{const p=$('send-panel');p.hidden=!p.hidden;
   if(!p.hidden){populateRuneSelect();sendStage('enter');
@@ -1162,8 +1223,10 @@ $('send-cancel').onclick=async()=>{
   sendError('');$('send-panel').hidden=true;
   setStatus('Send cancelled — nothing signed.');};
 $('send-prepare').onclick=async()=>{
+  const gate=assertSendAllowed($('send-asset').value);
+  if(!gate.ok){sendError(gate.reason);return;}
   sendError('');$('send-prepare').disabled=true;$('send-prepare').textContent='Checking UTXOs…';
-  const isRune=$('send-asset').value==='rune';
+  const isRune=$('send-asset').value==='katrunes';
   const r=await send({type:'KAT_UI_SEND_PREPARE',
     kind:isRune?'rune':'kat',
     runeId:isRune?$('send-rune').value:undefined,
@@ -1182,17 +1245,17 @@ $('send-prepare').onclick=async()=>{
         ??r.result.amountRaw)
       +' '+(rv.runeName||r.result.runeId)
       +(rv.symbol?' '+rv.symbol:'')
-      +' ('+r.result.amountRaw+' raw units, rune '+r.result.runeId+')'
+      +' ('+r.result.amountRaw+' raw units, KatRune '+r.result.runeId+')'
       +'\nTo '+r.result.destination
-      +'\nRune remainder back to you: '
+      +'\nKatRune remainder back to you: '
       +(formatRuneDisplayAmount(rv.remainderRaw??'0',rv.divisibility??0)??'0')
-      +(rv.otherRunes?' (plus other runes on the UTXO return to you)':'')
+      +(rv.otherRunes?' (plus other KatRunes on the UTXO return to you)':'')
       +'\nPostage 330 Katoshi to destination'
-      +(rv.runeChangeSat?' + 330 Katoshi rune-change postage':'')
+      +(rv.runeChangeSat?' + 330 Katoshi KatRune-change postage':'')
       +'\nNetwork fee '+r.result.feeSat+' Katoshi ('+r.result.vsize
       +' vB × '+r.result.feeRateSatPerVb+' Katoshi/vB)'
       +'\nKAT change back to you: '+(r.result.changeSat/1e8).toFixed(8)+' KAT'
-      +'\nKAT TESTNET ONLY — coins and runes have no value.';
+      +'\nKAT TESTNET ONLY — coins and KatRunes have no value.';
   }else{
     rev.textContent='Send '+(r.result.amountSat/1e8).toFixed(8)+' KAT to '+r.result.destination
       +'\nNetwork fee '+r.result.feeSat+' Katoshi ('+r.result.vsize+' vB × '+r.result.feeRateSatPerVb+' Katoshi/vB)'
@@ -1221,7 +1284,7 @@ $('send-confirm').onclick=async()=>{
   if(!r?.ok){sendError(r?.detail||('Send failed closed: '+(r?.error||'UNAUTHORIZED')));return;}
   sendError('');
   setStatus(r.result.kind==='rune'
-    ?'Sent '+r.result.amountRaw+' raw units of rune '+r.result.runeId
+    ?'Sent '+r.result.amountRaw+' raw units of KatRune '+r.result.runeId
       +' testnet to '+r.result.destination+' — txid '+r.result.txid
       +' (mempool; confirms when mined).'
     :'Sent '+(r.result.amountSat/1e8).toFixed(8)+' KAT testnet — txid '+r.result.txid+' (mempool; confirms when mined).');
