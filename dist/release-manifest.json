@@ -16,8 +16,8 @@
     },
     {
       "path": "background.js",
-      "bytes": 68737,
-      "sha256": "23d13af679d07de3f429e910b80cd2c682a2697df6d8f0ac16052f0da1dcbe3b"
+      "bytes": 73079,
+      "sha256": "46e6da3cb4b36cf52b40cbacb2549057637e9ae8b7e2dfe16d82add75f296ae6"
     },
     {
       "path": "content-bridge.js",
@@ -31,38 +31,18 @@
     },
     {
       "path": "core/src/kat-utxo-swaps.js",
-      "bytes": 19148,
-      "sha256": "51108e90fd3a974a4836967f4530631506af77219824657a6af2361da6df193a"
+      "bytes": 10481,
+      "sha256": "798978371f9fb4c4cff2e6564a937a2046da8a6fce256de6c6364c16dd640612"
     },
     {
       "path": "core/src/keystore-unlock.js",
-      "bytes": 9155,
-      "sha256": "3c5515a7e26580f93d5b6fc6da20d0b9bc498f54479046107e46fe0e99a9d3bb"
+      "bytes": 8760,
+      "sha256": "0bcfa7b41caf9e7393ec5add6094ff8a0e9a1c8340d5dd6d0b01aae3b6639ea4"
     },
     {
       "path": "core/src/vault-storage.js",
       "bytes": 5031,
       "sha256": "ffc5faa8727cf4c16a8ae16f47c7cdcd1fd152aa2e9ad542cfc053824236b15b"
-    },
-    {
-      "path": "icons/icon-128.png",
-      "bytes": 25220,
-      "sha256": "581d27d245a1284ad0a356921391de85c3b6d4e0ba89a27074ed0d1afcf34c65"
-    },
-    {
-      "path": "icons/icon-16.png",
-      "bytes": 848,
-      "sha256": "cc65328a439b5c17e51efb6a26bbc474c616f946790fc456473c3033d7828ae6"
-    },
-    {
-      "path": "icons/icon-32.png",
-      "bytes": 2549,
-      "sha256": "cb2a48a19b1e8bf1e9e2e91fa1ef6cc82805fa8bc34be60df57cc8fdedd5e816"
-    },
-    {
-      "path": "icons/icon-48.png",
-      "bytes": 4982,
-      "sha256": "107f054807b7fde3c2091bb572bd09e74a2ef32ab25e5eefbde17e1d8cdd2d65"
     },
     {
       "path": "inpage.js",
@@ -71,8 +51,8 @@
     },
     {
       "path": "manifest.json",
-      "bytes": 1901,
-      "sha256": "c60d49ef0005457bb193d13e6bad86f8e9a272d7993a52c5b7d5e8ca43128589"
+      "bytes": 2055,
+      "sha256": "3cc08142c9e36a21dea018ae6edb11b6d75fe31c6b71c666d1d09844a5fff800"
     },
     {
       "path": "popup.css",
@@ -81,13 +61,13 @@
     },
     {
       "path": "popup.html",
-      "bytes": 23868,
-      "sha256": "09fe3bd15277f1ed804e535a17a4da137c46ecd2e7311173011343a169c317c8"
+      "bytes": 23991,
+      "sha256": "296886d0568b799f05bb68525f02f32cfb980561a44ed0a8534c0d27db82d369"
     },
     {
       "path": "popup.js",
-      "bytes": 78359,
-      "sha256": "dce082df8324552ce6fc7bbeadaad4b505700e07d07edaf5f6ce43ad3dbabc2e"
+      "bytes": 80327,
+      "sha256": "eca642c857154c49e54eb95d4212a47d9215a9bc1d8217e2c5bed9a0064c2fa5"
     },
     {
       "path": "src/btc-send.js",
@@ -116,8 +96,8 @@
     },
     {
       "path": "src/gateway.js",
-      "bytes": 22550,
-      "sha256": "3031054a0e78753f214d67d33d7ce3dc9ba2ce8dc13f26d767bfb8037511c00d"
+      "bytes": 33567,
+      "sha256": "0c9526c325c177b37ca475881dad682fbdaf14bddc8adf4f322eb59c6d36c870"
     },
     {
       "path": "src/handshake.js",
@@ -156,8 +136,8 @@
     },
     {
       "path": "src/psbt-packet.js",
-      "bytes": 54572,
-      "sha256": "b3b0a050fb37543abc6eb2e668591c6be1e8a11029515724160b6cd3a4d11278"
+      "bytes": 54692,
+      "sha256": "7be4bcd1c8655e78e36193370c58dd9dec0b087c31eaac7e55c74ef79cb387ef"
     },
     {
       "path": "src/qrcode.js",
@@ -171,8 +151,8 @@
     },
     {
       "path": "src/transfer.js",
-      "bytes": 19601,
-      "sha256": "fa5fc4c3ff841af5652b3d56fa05d6e61863357c02e4e7023f2bb6c2fbd45cf2"
+      "bytes": 19700,
+      "sha256": "e92ce4371612f6b759804dabd67295e8b135cdcf2933fed4128a687d126b4eaf"
     },
     {
       "path": "src/vault-lifecycle.js",
@@ -181,13 +161,13 @@
     },
     {
       "path": "src/vault.js",
-      "bytes": 30182,
-      "sha256": "21e011196b88772c5ebe0de092bf58622878dc0a4e543da22ee391b5c94a2dab"
+      "bytes": 30214,
+      "sha256": "b989716a21589d936e99836dc161458fae2ce32ab57d5848254f54c836609471"
     }
   ],
   "zip": {
     "file": "katordinals-wallet-extension.zip",
-    "bytes": 589839,
-    "sha256": "a8e488a000799d481f7866b8e61559e7614499bf269c51fd263bdf41cfaacb35"
+    "bytes": 563750,
+    "sha256": "fa2fc86ab1a3c6ff707de9c73184ad7b70abfc8026c8d7448a08db7aaad1a938"
   }
 }

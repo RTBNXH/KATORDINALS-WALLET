@@ -22,6 +22,19 @@ assert.ok(sel.inputs.every((u) => u.txid !== insc.txid && u.txid !== dust.txid))
 assert.match(sel.proof, /0 Inscriptions at Risk/); ok('inscribed never selected even when largest');
 assert.equal(selectCardinal([insc], 1000).error, 'INSUFFICIENT_CARDINAL');
 ok('only-inscribed wallet cannot pay fees');
+// KAT-2026-015: rare-sat-only / push-envelope / unclassified never cardinal.
+for (const flag of [{ rareSats: ['uncommon'] }, { rareSatOnly: true },
+                    { pushEnvelope: true }, { push_envelope: true },
+                    { hasPushEnvelope: true }, { pushEnvelopes: [{}] },
+                    { unclassified: true }, { hasClassified: false },
+                    { protectionUnknown: true }, { spendable: false }]) {
+  assert.equal(classifyUtxo({ ...card1, ...flag }), 'protected',
+    JSON.stringify(flag));
+}
+ok('rare/push/unclassified protected');
+assert.equal(selectCardinal([{ ...card1, pushEnvelope: true }], 1000).error,
+  'INSUFFICIENT_CARDINAL');
+ok('only-push-envelope wallet cannot pay fees');
 const tr = buildInscriptionTransfer({ inscriptionUtxo: insc, utxos: [card1, card2],
   recipient: 'tkat1recipient000000', changeAddress: 'tkat1sender000000000' });
 assert.equal(tr.ok, true); assert.equal(tr.packet.inputs[0].inscribed, true);
